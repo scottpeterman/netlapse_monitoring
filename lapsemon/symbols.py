@@ -29,7 +29,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Iterable, Optional
 
-__all__ = ["SymbolIndex", "Symbol", "Explanation", "split_ref"]
+__all__ = ["SymbolIndex", "Symbol", "Explanation", "split_ref", "encode_index"]
 
 STANDARD_GROUP = "standard"
 PYSNMP_GROUP = "pysnmp"
@@ -42,6 +42,35 @@ def split_ref(ref: str) -> tuple:
     if not m:
         raise ValueError(f"not a MIB::name reference: {ref!r}")
     return m.group(1), m.group(2), m.group(3)
+
+
+_INDEX_PART_RE = re.compile(r'\.(?:"([^"]*)"|\'([^\']*)\'|(\d+))')
+
+
+def encode_index(suffix: str) -> str:
+    """Instance suffix to numeric: '.3' stays, '."distro"' -> '.6.100.105.115.116.114.111'.
+
+    Double quotes are length-prefixed strings, single quotes implied (no length),
+    as in net-snmp. Raises ValueError on anything else.
+    """
+    if not suffix:
+        return ""
+    out, pos = [], 0
+    for m in _INDEX_PART_RE.finditer(suffix):
+        if m.start() != pos:
+            raise ValueError(f"unsupported index syntax: {suffix!r}")
+        pos = m.end()
+        if m.group(1) is not None:
+            data = m.group(1).encode("utf-8")
+            out.append(str(len(data)))
+            out.extend(str(b) for b in data)
+        elif m.group(2) is not None:
+            out.extend(str(b) for b in m.group(2).encode("utf-8"))
+        else:
+            out.append(m.group(3))
+    if pos != len(suffix):
+        raise ValueError(f"unsupported index syntax: {suffix!r}")
+    return "." + ".".join(out) if out else ""
 
 
 @dataclass(frozen=True)
@@ -179,13 +208,42 @@ class SymbolIndex:
         return found
 
     def numeric(self, ref: str, groups: Iterable[str]) -> Optional[str]:
-        """'IF-MIB::ifDescr.3' -> '1.3.6.1.2.1.2.2.1.2.3', or None."""
+        """'IF-MIB::ifDescr.3' -> '1.3.6.1.2.1.2.2.1.2.3', or None.
+
+        String index parts are encoded as net-snmp does: "abc" length-prefixed
+        (.3.97.98.99), 'abc' implied (.97.98.99).
+        """
         try:
             _, _, suffix = split_ref(ref)
+            suffix = encode_index(suffix)
         except ValueError:
             return None
         sym = self.resolve(ref, groups)
         return sym.numeric(suffix) if sym else None
+
+    def name_for(self, oid: str, groups: Iterable[str]) -> Optional[str]:
+        """Numeric OID -> 'MODULE::name.suffix' (longest known prefix), as net-snmp prints it.
+
+        Only modules on the search path are considered. None if nothing matches.
+        """
+        parts = oid.strip().lstrip(".").split(".")
+        groups = tuple(groups)
+        if not groups or not all(p.isdigit() for p in parts):
+            return None
+        marks = ",".join("?" * len(groups))
+        for n in range(len(parts), 0, -1):
+            prefix = ".".join(parts[:n])
+            row = self._con.execute(
+                f"SELECT m.name, s.name FROM symbols s "
+                f"JOIN group_modules g ON g.module_id = s.module_id "
+                f"JOIN modules m ON m.id = s.module_id "
+                f"WHERE s.oid = ? AND g.grp IN ({marks}) "
+                f"ORDER BY CASE s.kind WHEN 'module' THEN 1 ELSE 0 END LIMIT 1",
+                (prefix, *groups)).fetchone()
+            if row:
+                suffix = ".".join(parts[n:])
+                return f"{row[0]}::{row[1]}" + (f".{suffix}" if suffix else "")
+        return None
 
     def explain(self, ref: str, groups: Iterable[str]) -> Explanation:
         try:

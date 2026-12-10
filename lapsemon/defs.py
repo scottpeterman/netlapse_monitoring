@@ -566,8 +566,10 @@ class DefinitionStore:
         self.source = source
         self.problems: list = []
         self.os: dict = {}
-        # glob() order upstream: sorted by file name. First match wins, so order matters.
-        for name in sorted(detection):
+        # glob() order upstream: sorted by file NAME, extension included. First match wins,
+        # so order matters: '-' (0x2D) sorts before '.' (0x2E), so 'datacom-dmos.yaml'
+        # comes before 'datacom.yaml' and the more specific OS is tried first.
+        for name in sorted(detection, key=lambda n: n + ".yaml"):
             raw = detection[name] or {}
             rules, slow = _compile_rules(name, raw, self.problems)
             self.os[name] = OsDef(name=name, raw=raw, rules=rules, slow=slow)
