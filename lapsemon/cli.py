@@ -137,6 +137,8 @@ def _cmd_discover(args: argparse.Namespace) -> int:
         from collections import Counter
         by_src = Counter(s["sensor_source"] for s in sensors)
         print(f"  sensors: {len(sensors)} ({', '.join(f'{k} {v}' for k, v in by_src.items()) or 'none'})")
+        fixups = {(f["sensor_class"], f["sensor_type"], f["sensor_index"]): f["threshold_fixup"]
+                  for f in result["sensors"].get("lapsemon_fixups") or []}
         for s in sensors:
             cur = s["sensor_current"]
             if s["sensor_class"] == "state":
@@ -144,7 +146,10 @@ def _cmd_discover(args: argparse.Namespace) -> int:
                               if t["state_name"] == s["state_name"] and t["state_value"] == cur), "")
                 cur = f"{cur} {label}".strip()
             lim = "" if s["sensor_class"] == "state" else f"  [{s['sensor_limit_low']} .. {s['sensor_limit']}]"
-            print(f"    {s['sensor_class']:<12} {str(s['sensor_descr'])[:48]:<48} {cur}{lim}")
+            fix = fixups.get((s["sensor_class"], str(s["sensor_type"]), str(s["sensor_index"])))
+            note = "" if not fix else ("  (device thresholds dropped: inconsistent)" if fix[0] == "dropped"
+                                       else f"  (device thresholds rescaled x10^{fix[1]})")
+            print(f"    {s['sensor_class']:<12} {str(s['sensor_descr'])[:48]:<48} {cur}{lim}{note}")
     print(f"  {stats['requests']} SNMP requests, {stats['varbinds']} varbinds, {elapsed:.1f}s"
           + (f"; JSON in {args.json}" if args.json else ""))
     return 0

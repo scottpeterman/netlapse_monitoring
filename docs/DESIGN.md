@@ -197,8 +197,27 @@ entity-sensor rows belong to OSes whose PHP class overrides it (ASA, Viptela,
 Fortiswitch, XOS, Rittal, Arris) and are out of scope until those are ported.
 Modules that match interfaces and transceivers (Arista DOM sensors, Cisco
 transceiver sensors) use the ports and transceivers in the fixture's own test
-data, as upstream's test run has them (`lapsemon.ports`). The 1,683 YAML rows still
-missing:
+data, as upstream's test run has them (`lapsemon.ports`).
+
+**Divergence from LibreNMS (Decided): Cisco threshold check.** Some agents
+report CISCO-ENTITY-SENSOR-MIB thresholds that do not fit the sensor. On a
+Catalyst 4500 running IOS 12.2(54)SG1, DOM supply-voltage thresholds come at
+precision 1 against a sensor at precision 2 (3.0–3.6 V read as 0.30–0.36 V),
+and DOM bias-current thresholds are four copies of one placeholder value.
+LibreNMS stores these, so the sensors alarm permanently. `lapsemon.cisco.check_thresholds`
+compares the raw value with each threshold against the table's own
+`entSensorThresholdEvaluation`:
+- When the thresholds agree with the evaluation as reported, or the table has no
+  evaluation, lapsemon uses them exactly as LibreNMS does.
+- When exactly one power-of-ten rescale agrees with every evaluation, lapsemon
+  rescales the thresholds.
+- Otherwise it drops them.
+
+Every correction is listed under `lapsemon_fixups` in the discovery output and
+marked by `lapsemon discover`. Golden parity is unchanged: the one fixture with
+evaluations (iosxe_c9800) agrees as reported.
+
+The 1,683 YAML rows still missing:
 
 - **MIB names that do not resolve** (about 1,750 rows across 40 fixtures at the
   first measurement, fewer since): modules lnmsc does not compile (216 of

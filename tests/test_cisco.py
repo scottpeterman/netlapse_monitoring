@@ -113,3 +113,55 @@ def test_discover_sensors_routes_cisco(idx):
     inlet = next(r for r in out["sensors"] if r["sensor_source"] == "cisco-temperature")
     assert (inlet["sensor_limit"], inlet["sensor_limit_low"]) == (70, 20)     # low guessed on create
     assert {r["state_name"] for r in out["state_indexes"]} == {"ciscoEnvMonTemperatureState"}
+
+
+# Catalyst 4500 IOS 12.2(54)SG1 DOM thresholds, as walked: (severity, relation, value, evaluation)
+C4500_VOLTAGE = [(20, 4, 36, 2), (10, 4, 35, 2), (10, 2, 31, 2), (20, 2, 30, 2)]       # precision 1, sensor 2
+C4500_BIAS = [(20, 4, 1310, 2), (10, 4, 1310, 2), (10, 2, 1310, 2), (20, 2, 1310, 1)]  # placeholders
+C4500_TEMP = [(20, 4, 750, 2), (10, 4, 700, 2), (10, 2, 0, 2), (20, 2, -50, 2)]       # consistent
+
+NAMES = {20: "major", 10: "minor"}
+RELS = {4: "greaterOrEqual", 2: "lessOrEqual"}
+
+
+def table(rows):
+    p = "CISCO-ENTITY-SENSOR-MIB::entSensorThreshold"
+    return {str(i): {p + "Severity": NAMES[sev], p + "Relation": RELS[rel], p + "Value": str(v),
+                     p + "Evaluation": "true" if ev == 1 else "false"}
+            for i, (sev, rel, v, ev) in enumerate(rows, 1)}
+
+
+def test_check_thresholds_c4500():
+    from lapsemon.cisco import check_thresholds
+    t, fix = check_thresholds("460", table(C4500_TEMP))
+    assert fix is None and t == table(C4500_TEMP)
+    t, fix = check_thresholds("324", table(C4500_VOLTAGE))
+    assert fix == ("rescaled", 1)
+    assert [r["CISCO-ENTITY-SENSOR-MIB::entSensorThresholdValue"] for r in t.values()] == ["360", "350", "310", "300"]
+    assert check_thresholds("58", table(C4500_BIAS)) == ({}, ("dropped", None))
+    no_eval = {k: {c: v for c, v in r.items() if not c.endswith("Evaluation")} for k, r in table(C4500_BIAS).items()}
+    assert check_thresholds("58", no_eval) == (no_eval, None)         # nothing to check against: as LibreNMS
+
+
+def test_c4500_limits_through_discovery(idx):
+    lines = []
+    for i, (name, typ, scale, prec, value, rows) in {
+            1169: ("Te1/49 Supply Voltage Sensor", 4, 9, 2, 324, C4500_VOLTAGE),
+            1221: ("Te1/49 Bias Current Sensor", 5, 8, 1, 58, C4500_BIAS)}.items():
+        lines += [f"{ENT}.2.{i}|4|{name}", f"{ENT}.4.{i}|2|0", f"{ENT}.5.{i}|2|8", f"{ENT}.7.{i}|4|{name}",
+                  f"{CES}.1.1.1.{i}|2|{typ}", f"{CES}.1.1.2.{i}|2|{scale}", f"{CES}.1.1.3.{i}|2|{prec}",
+                  f"{CES}.1.1.4.{i}|2|{value}", f"{CES}.1.1.8.{i}|2|0"]
+        for t, (sev, rel, v, ev) in enumerate(rows, 1):
+            lines += [f"{CES}.2.1.{c}.{i}.{t}|2|{x}" for c, x in ((2, sev), (3, rel), (4, v), (5, ev))]
+    rec = parse_snmprec("\n".join(sorted(lines, key=lambda l: [int(p) for p in l.split("|")[0].split(".")])))
+    probe = RecordedProbe(rec, symbols=idx, groups=GROUPS)
+    found, translations = discover_sensors(probe, DefinitionStore.load(), "ios", ports=Ports.none())
+    out = dump_rows(found, translations)
+    got = {r["sensor_index"]: r for r in out["sensors"] if r["sensor_type"] == "cisco-entity-sensor"}
+    v = got["1169"]
+    assert (v["sensor_current"], v["sensor_limit_low"], v["sensor_limit_low_warn"], v["sensor_limit_warn"],
+            v["sensor_limit"]) == (3.24, 3, 3.1, 3.5, 3.6)
+    b = got["1221"]
+    assert (b["sensor_limit_low"], b["sensor_limit"]) == (None, None)
+    assert {f["sensor_index"]: f["threshold_fixup"] for f in out["lapsemon_fixups"]} == \
+        {"1169": ["rescaled", 1], "1221": ["dropped", None]}

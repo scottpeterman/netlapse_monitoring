@@ -26,7 +26,7 @@ from .entity_sensor import entity_descr, entity_sensor_scale, ucwords
 from .netsnmp import Options, get_values, walk
 from .yamldisc import _php_loose_eq, _php_str, php_div, php_float, php_is_numeric, php_num, php_round
 
-__all__ = ["discover_cisco_sensors", "cisco_states"]
+__all__ = ["discover_cisco_sensors", "cisco_states", "check_thresholds"]
 
 # SnmpQuery defaults (quickPrint -OQXUte), with ->enumStrings() and ->hideMib() variants
 _DEFAULT = Options(quick=True, numeric_enums=True, numeric_timeticks=True, units=False)
@@ -92,6 +92,56 @@ def _mw_to_dbm(v):
 # ---------------------------------------------------------------------------
 # CiscoEntitySensorMib
 # ---------------------------------------------------------------------------
+
+_EVALUATION = "CISCO-ENTITY-SENSOR-MIB::entSensorThresholdEvaluation"
+_RELATIONS = {"lessThan": lambda a, b: a < b, "lessOrEqual": lambda a, b: a <= b,
+              "greaterThan": lambda a, b: a > b, "greaterOrEqual": lambda a, b: a >= b,
+              "equalTo": lambda a, b: a == b, "notEqualTo": lambda a, b: a != b}
+
+
+def check_thresholds(value, thresholds: dict) -> tuple:
+    """lapsemon fix-up, not in LibreNMS: hold thresholds to the device's own evaluation.
+
+    Some agents (seen: Catalyst 4500 IOS 12.2(54)SG DOM sensors) report thresholds at a
+    precision other than the sensor's, or report placeholder thresholds. The table's
+    entSensorThresholdEvaluation says whether each threshold is crossed now. When the raw
+    value compared with the raw thresholds contradicts it:
+      - exactly one power-of-ten rescale (10^-3 .. 10^3) agrees with every evaluation:
+        the thresholds are rescaled, ('rescaled', k)
+      - none does: the thresholds are dropped, ('dropped', None)
+    Thresholds without evaluations, or that agree as reported, are used as LibreNMS uses them.
+    Returns (thresholds, fix-up or None).
+    """
+    checks = []
+    for t in thresholds.values():
+        op = _RELATIONS.get(t.get("CISCO-ENTITY-SENSOR-MIB::entSensorThresholdRelation"))
+        ev = t.get(_EVALUATION)
+        tv = t.get("CISCO-ENTITY-SENSOR-MIB::entSensorThresholdValue")
+        if op is not None and ev in ("true", "false") and php_is_numeric(tv):
+            checks.append((op, php_float(tv), ev == "true"))
+    if not checks or not php_is_numeric(value):
+        return thresholds, None
+    raw = php_float(value)
+
+    def agrees(k: int) -> bool:
+        return all(op(raw, tv * 10.0 ** k) == crossed for op, tv, crossed in checks)
+
+    if agrees(0):
+        return thresholds, None
+    fits = [k for k in (1, -1, 2, -2, 3, -3) if agrees(k)]
+    if len(fits) != 1:
+        return {}, ("dropped", None)
+    k = fits[0]
+    out = {}
+    for key, t in thresholds.items():
+        t = dict(t)
+        tv = t.get("CISCO-ENTITY-SENSOR-MIB::entSensorThresholdValue")
+        if php_is_numeric(tv):
+            scaled = php_float(tv) * 10.0 ** k
+            t["CISCO-ENTITY-SENSOR-MIB::entSensorThresholdValue"] = \
+                str(int(round(scaled))) if abs(scaled - round(scaled)) < 1e-9 else repr(scaled)
+        out[key] = t
+    return out, ("rescaled", k)
 
 def _limits(s: dict, cls: str, thresholds: dict) -> None:
     limits: dict = {}
@@ -166,7 +216,7 @@ def _cisco_entity(probe, os_name: str, groups: list, ports, transceivers: set) -
     thresholds: dict = {}
     for oid in ("CISCO-ENTITY-SENSOR-MIB::entSensorThresholdSeverity",
                 "CISCO-ENTITY-SENSOR-MIB::entSensorThresholdRelation",
-                "CISCO-ENTITY-SENSOR-MIB::entSensorThresholdValue"):
+                "CISCO-ENTITY-SENSOR-MIB::entSensorThresholdValue", _EVALUATION):
         _table2(probe, oid, _ENUMS, groups, into=thresholds)
     if_indexes = {v: k for k, v in _pluck(probe, "IF-MIB::ifName", _DEFAULT, groups).items()}
     xr = os_name == "iosxr"
@@ -204,7 +254,10 @@ def _cisco_entity(probe, os_name: str, groups: list, ports, transceivers: set) -
                     sensor_type="cisco-entity-sensor", sensor_descr=ucwords(descr), sensor_divisor=divisor,
                     sensor_multiplier=multiplier, sensor_current=current, entPhysicalIndex=index,
                     entPhysicalIndex_measured=measured)
-        _limits(s, cls, thresholds.get(index) or {})
+        checked, fixup = check_thresholds(value, thresholds.get(index) or {})
+        if fixup is not None:
+            s["threshold_fixup"] = fixup         # not a LibreNMS column: dump_rows leaves it out
+        _limits(s, cls, checked)
         _port(s, index, entities, if_indexes, ports, transceivers)
         out.append(s)
     if xr:
