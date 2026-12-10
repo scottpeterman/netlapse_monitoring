@@ -9,7 +9,7 @@ pip install --break-system-packages -e ".[dev]"
 python3 -m pytest -q
 ```
 
-Expected: 32 tests pass in a few seconds.
+Expected: 35 tests pass in a few seconds.
 
 ## Quirks
 

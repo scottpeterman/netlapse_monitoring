@@ -140,7 +140,9 @@ tests/
   stored as per-second rates. Raw samples roll up to 1h and 1d; `lapsemon maint`
   runs the rollup and prunes raw (default 7 days) and 1h (default 90 days).
 - One writer process per database. Open connections with `lapsemon.db.connect()`
-  so foreign keys and the busy timeout are set.
+  so foreign keys and the busy timeout are set. Connections are in autocommit
+  mode; group writes in `with lapsemon.db.write(conn):`, which starts with
+  `BEGIN IMMEDIATE` and commits or rolls back as a unit.
 
 To port a different table set:
 

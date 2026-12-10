@@ -50,8 +50,8 @@ def test_rollup_and_prune(data_dir):
     now = 1797121234                      # 20 min 34 s past a UTC midnight
     start = now - 3 * db.DAY
     conn.execute("INSERT INTO series (device_id, entity_type, entity_id, metric, kind) VALUES (1, 'port', 1, 'ifHCInOctets', 'counter')")
-    conn.executemany("INSERT INTO sample_raw VALUES (1, ?, ?)", [(ts, 100.0) for ts in range(start, now, 300)])
-    conn.commit()
+    with db.write(conn):
+        conn.executemany("INSERT INTO sample_raw VALUES (1, ?, ?)", [(ts, 100.0) for ts in range(start, now, 300)])
 
     db.run_maintenance(conn, now=now, raw_keep=db.DAY, hour_keep=2 * db.DAY)
 
@@ -67,3 +67,49 @@ def test_rollup_and_prune(data_dir):
     before = conn.execute("SELECT COUNT(*) FROM rollup_1h").fetchone()[0]
     db.run_maintenance(conn, now=now, raw_keep=db.DAY, hour_keep=2 * db.DAY)
     assert conn.execute("SELECT COUNT(*) FROM rollup_1h").fetchone()[0] == before
+
+
+def _add_device(conn, name):
+    conn.execute("INSERT INTO devices (hostname, status_reason) VALUES (?, '')", (name,))
+
+
+def test_write_commits_and_rolls_back(data_dir):
+    conn = db.connect(data_dir / db.STATE_DB)
+    with db.write(conn):
+        _add_device(conn, "edge1")
+        _add_device(conn, "edge2")
+    with pytest.raises(ValueError):
+        with db.write(conn):
+            _add_device(conn, "edge3")
+            raise ValueError("abort")
+    assert not conn.in_transaction
+    names = [r[0] for r in conn.execute("SELECT hostname FROM devices ORDER BY hostname")]
+    assert names == ["edge1", "edge2"]
+
+
+def test_write_rejects_nesting(data_dir):
+    conn = db.connect(data_dir / db.STATE_DB)
+    with db.write(conn):
+        with pytest.raises(RuntimeError):
+            with db.write(conn):
+                pass
+    assert not conn.in_transaction
+
+
+def test_write_takes_lock_up_front(data_dir):
+    path = data_dir / db.STATE_DB
+    a, b = db.connect(path), db.connect(path)
+    b.execute("PRAGMA busy_timeout=100")
+    reader = db.connect(path, readonly=True)
+    with db.write(a):
+        _add_device(a, "edge1")
+        # a second writer waits out busy_timeout at BEGIN, before running anything
+        with pytest.raises(sqlite3.OperationalError, match="locked"):
+            with db.write(b):
+                pytest.fail("second writer got the lock")
+        assert not b.in_transaction
+        # WAL: a reader is not blocked and sees the last committed state
+        assert reader.execute("SELECT COUNT(*) FROM devices").fetchone()[0] == 0
+    with db.write(b):
+        _add_device(b, "edge2")
+    assert reader.execute("SELECT COUNT(*) FROM devices").fetchone()[0] == 2
