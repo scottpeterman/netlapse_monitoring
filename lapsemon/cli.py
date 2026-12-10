@@ -134,7 +134,9 @@ def _cmd_discover(args: argparse.Namespace) -> int:
     print(f"  sysDescr: {(dev.get('sysDescr') or '')[:120]}")
     sensors = (result.get("sensors") or {}).get("sensors", [])
     if "sensors" in result:
-        print(f"  sensors: {len(sensors)} (YAML definitions only)")
+        from collections import Counter
+        by_src = Counter(s["sensor_source"] for s in sensors)
+        print(f"  sensors: {len(sensors)} ({', '.join(f'{k} {v}' for k, v in by_src.items()) or 'none'})")
         for s in sensors:
             cur = s["sensor_current"]
             if s["sensor_class"] == "state":

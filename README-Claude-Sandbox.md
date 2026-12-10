@@ -9,7 +9,7 @@ pip install --break-system-packages -e ".[dev]"
 python3 -m pytest -q
 ```
 
-Expected: 65 tests pass in about 10 seconds. `tests/test_transport.py` starts
+Expected: 70 tests pass in about 12 seconds. `tests/test_transport.py` starts
 snmpsim on a loopback port (installed by `.[dev]`); as root it runs snmpsim as
 `nobody`, since snmpsim refuses root.
 

@@ -71,6 +71,33 @@ def idx(tmp_path):
          "read-only", None, None, None, "d-2"),
         (8, "tempUp", "1.3.6.1.4.1.99.5.1.6", "column", "TimeTicks", "TimeTicks",
          "read-only", None, None, None, None)])
+    # ENTITY-MIB and ENTITY-SENSOR-MIB columns for the entity-sensor tests
+    con.executemany("INSERT INTO modules VALUES(?,?,?)", [(9, "ENTITY-MIB", "ENTITY-MIB"),
+                                                          (10, "ENTITY-SENSOR-MIB", "ENTITY-SENSOR-MIB")])
+    con.executemany("INSERT INTO group_modules VALUES(?,?,?,?)", [
+        ("standard", "ENTITY-MIB", 9, "own"), ("standard", "ENTITY-SENSOR-MIB", 10, "own")])
+    types = {"other": 1, "unknown": 2, "voltsAC": 3, "voltsDC": 4, "amperes": 5, "watts": 6, "hertz": 7,
+             "celsius": 8, "percentRH": 9, "rpm": 10, "cmm": 11, "truthvalue": 12, "specialEnum": 13,
+             "dBm": 14}
+    scales = {"yocto": 1, "zepto": 2, "atto": 3, "femto": 4, "pico": 5, "nano": 6, "micro": 7,
+              "milli": 8, "units": 9, "kilo": 10, "mega": 11, "giga": 12, "tera": 13, "exa": 14,
+              "peta": 15, "zetta": 16, "yotta": 17}
+    status = {"ok": 1, "unavailable": 2, "nonoperational": 3}
+    con.executemany("INSERT INTO symbols VALUES(?,?,?,?,?,?,?,?,?,?,?)", [
+        (9, "entPhysicalDescr", "1.3.6.1.2.1.47.1.1.1.1.2", "column", "SnmpAdminString", "OctetString",
+         "read-only", None, None, None, "255t"),
+        (9, "entPhysicalName", "1.3.6.1.2.1.47.1.1.1.1.7", "column", "SnmpAdminString", "OctetString",
+         "read-only", None, None, None, "255t"),
+        (10, "entPhySensorType", "1.3.6.1.2.1.99.1.1.1.1", "column", "EntitySensorDataType", "Integer32",
+         "read-only", None, json.dumps(types), None, None),
+        (10, "entPhySensorScale", "1.3.6.1.2.1.99.1.1.1.2", "column", "EntitySensorDataScale", "Integer32",
+         "read-only", None, json.dumps(scales), None, None),
+        (10, "entPhySensorPrecision", "1.3.6.1.2.1.99.1.1.1.3", "column", "EntitySensorPrecision",
+         "Integer32", "read-only", None, None, None, None),
+        (10, "entPhySensorValue", "1.3.6.1.2.1.99.1.1.1.4", "column", "EntitySensorValue", "Integer32",
+         "read-only", None, None, None, None),
+        (10, "entPhySensorOperStatus", "1.3.6.1.2.1.99.1.1.1.5", "column", "EntitySensorStatus",
+         "Integer32", "read-only", None, json.dumps(status), None, None)])
     con.execute("INSERT INTO meta VALUES('lnmsc', 'test')")
     con.commit()
     con.close()

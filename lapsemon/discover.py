@@ -17,8 +17,8 @@ Modules not in IMPLEMENTED are not run. Implemented so far:
           and the generic half of the Os module (sysContact, sysLocation).
           hardware, version, features, serial and icon come from the YAML
           'os' section and land with the YAML engine; until then they are None.
-    sensors  the YAML source (lapsemon.sensors); entity-sensor, legacy and
-          per-OS PHP sources are not ported.
+    sensors  the yaml and entity-sensor sources (lapsemon.sensors,
+          lapsemon.entity_sensor); legacy and per-OS PHP sources are not ported.
 """
 
 from __future__ import annotations
@@ -90,8 +90,12 @@ def discover_os(probe, store: DefinitionStore, core: dict) -> dict:
 
 
 def discover_sensors_module(probe, store: DefinitionStore, core: dict) -> Optional[dict]:
-    """YAML sensors only (sensor_source 'yaml'); PHP sources are not ported."""
-    sensors, translations = discover_sensors(probe, store, core["os"], core)
+    """Sources yaml and entity-sensor; other PHP sources are not ported."""
+    ports = core.get("ports")
+    if ports is None and core.get("port_lookup"):
+        from .entity_sensor import port_names
+        ports = lambda: port_names(probe)  # noqa: E731
+    sensors, translations = discover_sensors(probe, store, core["os"], core, ports=ports)
     return dump_rows(sensors, translations)
 
 
@@ -101,9 +105,18 @@ IMPLEMENTED: dict = {
 }
 
 
-def discover(probe, store: DefinitionStore, modules: Optional[list] = None) -> Discovered:
-    """Run Core, then each implemented module asked for (default: all implemented)."""
+def discover(probe, store: DefinitionStore, modules: Optional[list] = None,
+             port_lookup: bool = True, ports: Optional[dict] = None) -> Discovered:
+    """Run Core, then each implemented module asked for (default: all implemented).
+
+    Some modules match interfaces by ifName, as LibreNMS does from the ports the
+    ports module stored. ports ({ifName: ifIndex}) supplies them; otherwise
+    port_lookup walks IF-MIB::ifName when first needed, or, when False, there are none.
+    golden_discover passes the ports in the fixture's own test data.
+    """
     core = _core(probe, store)
+    core["port_lookup"] = port_lookup
+    core["ports"] = ports
     if probe.symbols is not None:
         od = store.os.get(core["os"])
         if od is not None:

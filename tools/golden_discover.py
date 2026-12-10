@@ -36,6 +36,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from lapsemon.defs import DefinitionStore  # noqa: E402
 from lapsemon.discover import IMPLEMENTED, SCORED_MODULES, discover  # noqa: E402
 from lapsemon.recorded import RecordedProbe  # noqa: E402
+from lapsemon.sensors import ported_row  # noqa: E402
 
 # Columns that identify a row within its table, for matching rows that differ.
 ROW_KEYS = {
@@ -48,8 +49,10 @@ ROW_KEYS = {
 }
 
 
-# Rows lapsemon can produce: other sources need PHP code that is not ported.
-SCOPES = {"sensors": ("sensors", "sensor_source", ("yaml",))}
+# Rows lapsemon can produce, per module: (table, predicate(os, row)). Other rows
+# need PHP code that is not ported.
+SCOPES = {"sensors": ("sensors", ported_row, "sensor_source yaml, and entity-sensor where the OS "
+                                             "does not override it in PHP")}
 
 
 def extract_variant(stem: str, os_names: set) -> tuple:
@@ -79,13 +82,13 @@ def row_key(table: str, row: dict, pos: int) -> tuple:
 
 
 def compare_table(table: str, expected: list, actual: list, field_miss: Counter,
-                  scope: "tuple | None" = None) -> dict:
+                  scope: "tuple | None" = None, os_name: str = "") -> dict:
     exp = {row_key(table, r, i): r for i, r in enumerate(expected)}
     act = {row_key(table, r, i): r for i, r in enumerate(actual)}
     found = exact = fields = fields_ok = in_scope = in_scope_exact = 0
     for k, e in exp.items():
         a = act.get(k)
-        scoped = scope is not None and scope[0] == table and e.get(scope[1]) in scope[2]
+        scoped = scope is not None and scope[0] == table and scope[1](os_name, e)
         in_scope += scoped
         if a is None:
             continue
@@ -147,12 +150,18 @@ def main() -> int:
         data = json.loads(f.read_text(encoding="utf-8"))
         exp = {m: data[m]["discovery"] for m in modules
                if isinstance(data.get(m), dict) and isinstance(data[m].get("discovery"), dict)}
+        # the ports the fixture's ports module stored: other modules match interfaces against them
+        stored = ((data.get("ports") or {}).get("discovery") or {}).get("ports") or []
+        exp_ports = {}
+        for prow in stored:
+            if prow.get("ifName") is not None:
+                exp_ports.setdefault(str(prow["ifName"]), str(prow.get("ifIndex")))
         if not exp:
             continue
         if not (simdir / f"{stem}.snmprec").is_file():
             no_recording.append(stem)
             continue
-        fixtures.append((stem, os_name, exp))
+        fixtures.append((stem, os_name, exp, exp_ports))
 
     per_module = {m: {"fixtures": 0, "fixtures_exact": 0, "expected": 0, "found": 0, "exact": 0,
                       "fields": 0, "fields_ok": 0, "extra": 0, "errors": 0, "in_scope": 0,
@@ -162,11 +171,11 @@ def main() -> int:
     detect_wrong = []
     results, t0, last = [], time.monotonic(), 0.0
 
-    for i, (stem, os_name, expected) in enumerate(fixtures, 1):
+    for i, (stem, os_name, expected, exp_ports) in enumerate(fixtures, 1):
         probe = RecordedProbe.from_file(simdir / f"{stem}.snmprec", symbols)
         err = ""
         try:
-            got = discover(probe, store, [m for m in run_modules if m in expected])
+            got = discover(probe, store, [m for m in run_modules if m in expected], ports=exp_ports)
             detected = got.os_name
         except Exception as exc:            # a crash is a result, not the end of the run
             got, detected, err = {}, "<error>", f"{type(exc).__name__}: {exc}"
@@ -192,7 +201,7 @@ def main() -> int:
                 if not isinstance(rows, list):
                     continue
                 t = compare_table(table, rows, (act_tables or {}).get(table) or [], field_miss[m],
-                                  SCOPES.get(m))
+                                  SCOPES.get(m), want_os)
                 stats["tables"][table] = t
                 for k in ("expected", "found", "exact", "fields", "fields_ok", "extra", "in_scope",
                           "in_scope_exact"):
@@ -235,8 +244,8 @@ def main() -> int:
             f"{s['extra']:,} | {s['errors']} | "
             + (f"{s['in_scope_exact']:,}/{s['in_scope']:,} ({pct(s['in_scope_exact'], s['in_scope'])}) |"
                if m in SCOPES else "- |"))
-    lines += ["", "In scope: " + "; ".join(f"{m} rows whose {c} is {', '.join(v)} (other sources are "
-                                         f"PHP code upstream)" for m, (_, c, v) in SCOPES.items()) + "."]
+    lines += ["", "In scope: " + "; ".join(f"{m}: {desc}" for m, (_, _, desc) in SCOPES.items())
+              + ". Other rows come from PHP code upstream that is not ported."]
     lines += ["", f"Detected OS differs from the fixture's OS: {len(detect_wrong)} fixtures"
               f"{'' if args.symbols else ' (snmpget/snmpwalk detection rules need --symbols)'}."]
 

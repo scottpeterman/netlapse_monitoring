@@ -15,7 +15,7 @@ Architecture, decisions and roadmap: [docs/DESIGN.md](docs/DESIGN.md).
 | Recorded-device probe and golden detection harness | done (`lapsemon.recorded`, `tools/golden_detect.py`) |
 | SNMP transport: pysnmp, v1/v2c/v3, GETBULK walks, contexts | done (`lapsemon.transport`) |
 | Value rules: LibreNMS's stored values from typed results, no net-snmp | done (`lapsemon.netsnmp`) |
-| Discovery: os core fields, YAML sensors (printed, not yet stored) | in progress (`lapsemon.discover`, `lapsemon.sensors`) |
+| Discovery: os core fields; sensors from YAML and ENTITY-SENSOR-MIB (printed, not yet stored) | in progress (`lapsemon.discover`, `lapsemon.sensors`, `lapsemon.entity_sensor`) |
 | Discovery: ports, addresses, processors, mempools, storage | not started |
 | Poller | not started |
 | Alerting | not started |
@@ -60,17 +60,20 @@ Against LibreNMS's `drac_c6525` recording served by snmpsim:
 
 ```
 127.0.0.1: os=drac type=management sysName=<private>
-  sensors: 84 (YAML definitions only)
+  sensors: 84 (yaml 84)
     fanspeed     FAN1A                                            9116  [86 .. 21500]
     state        PS1 Status                                       3 ok
     ...
   146 SNMP requests, 1114 varbinds, 1.8s
 ```
 
-Sensors come only from the YAML definitions; LibreNMS's PHP sources
-(entity-sensor, legacy includes, per-OS classes) are not ported, so a device
-whose sensors live there shows fewer than LibreNMS would. `--json` writes the
-rows in LibreNMS's dump format.
+Sensors come from two sources: the YAML definitions and ENTITY-SENSOR-MIB
+(entity-sensor, with Arista's overrides). LibreNMS's other PHP sources (legacy
+includes, per-OS classes, and entity-sensor on the Cisco family, Fortiswitch,
+XOS, Rittal and Arris, which override it) are not ported, so those devices show
+fewer sensors than LibreNMS would. Interfaces are matched by ifName the way
+LibreNMS matches its stored ports (one IF-MIB::ifName walk, only when a sensor
+needs it). `--json` writes the rows in LibreNMS's dump format.
 
 ```python
 from lapsemon.defs import DefinitionStore
@@ -188,7 +191,8 @@ lapsemon/
   transport.py            SNMP transport for live agents (pysnmp: v1/v2c/v3, GETBULK, contexts)
   netsnmp.py              value rules: the strings LibreNMS stores, ported from net-snmp's printers
   yamldisc.py             YAML discovery machinery: templates, lookups, skip_values, walkAll
-  sensors.py              YAML sensor discovery (values, limits, states)
+  sensors.py              sensor discovery: YAML source, source order, limits, states
+  entity_sensor.py        ENTITY-SENSOR-MIB sensors (entity-sensor source, Arista overrides)
   discover.py             per-device discovery by module (os, sensors)
   definitions/            vendored LibreNMS definitions (see UPSTREAM.md there)
   schema/
