@@ -57,11 +57,18 @@ when a probe is supplied.
 
 ## MIB symbols
 
-`MIB::name` references resolve through a `symbols.db` built by
-[librenms-mibs-python](https://github.com/scottpeterman/librenms-mibs-python)
-(`lnmsc ... --index`). It holds every compiled object's OID, kind, syntax, base
-type, enum values, units and row index, so nothing here loads pysnmp MIBs at
-runtime.
+`MIB::name` references resolve through a `symbols.db` built by lnmsc from
+[librenms-mibs-python](https://github.com/scottpeterman/librenms-mibs-python),
+vendored in `tools/lnmsc/` (see `UPSTREAM.md` there). It holds every compiled
+object's OID, kind, syntax, base type, enum values, units, row index and display
+hint, so nothing here loads pysnmp MIBs at runtime. Build it from the LibreNMS
+`mibs/` tree (fetch below); the compiled modules are build output and are not
+committed:
+
+```bash
+pip install -e ".[mibs]"
+python3 tools/lnmsc/lnmsc.py librenms/mibs --all -o compiled_mibs --index
+```
 
 ```python
 from lapsemon.defs import DefinitionStore
@@ -118,8 +125,9 @@ git -C librenms remote add origin https://github.com/librenms/librenms.git
 git -C librenms sparse-checkout set --no-cone /tests/snmpsim/ /tests/data/ /mibs/
 git -C librenms fetch --depth 1 --filter=blob:none origin 4abd981b23314166e9b53e15e6f43dce66338e0d
 git -C librenms checkout FETCH_HEAD
-python3 tools/golden_detect.py librenms --symbols ../compiled_mibs/symbols.db -o golden_detect.md
-python3 tools/golden_discover.py librenms --symbols ../compiled_mibs/symbols.db -o golden_discover.md
+python3 tools/lnmsc/lnmsc.py librenms/mibs --all -o compiled_mibs --index
+python3 tools/golden_detect.py librenms --symbols compiled_mibs/symbols.db -o golden_detect.md
+python3 tools/golden_discover.py librenms --symbols compiled_mibs/symbols.db -o golden_discover.md
 ```
 
 `golden_detect.py` mirrors LibreNMS's `OSDiscoveryTest`: every recording without an
@@ -155,6 +163,7 @@ tools/
   mib_coverage.py         how many MIB::name references in the definitions resolve
   golden_detect.py        OS detection against LibreNMS's recordings
   golden_discover.py      discovery against LibreNMS's recordings and tests/data, per module
+  lnmsc/                  vendored MIB compiler; builds compiled_mibs/symbols.db (UPSTREAM.md)
 tests/
 ```
 

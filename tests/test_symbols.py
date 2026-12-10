@@ -48,3 +48,26 @@ def test_explain_outside_path_and_missing(idx):
     assert exp.symbol is not None
     assert idx.explain("NOPE-MIB::x", g).status == "no_module"
     assert idx.explain("garbage", g).status == "bad_ref"
+
+
+def test_display_hints(idx):
+    assert idx.has_display_hints
+    assert idx.resolve("SNMPv2-MIB::sysDescr", ["pysnmp"]).display_hint == "255a"
+    assert idx.resolve("IF-MIB::ifDescr", ["standard"]).display_hint == "255a"
+    assert idx.resolve("JUNIPER-MIB::jnxOperatingState", ["juniper"]).display_hint is None
+
+
+def test_index_without_display_hints(idx, tmp_path):
+    # lnmsc before 3.5.0 wrote no display_hint column
+    import shutil
+    import sqlite3
+    from lapsemon.symbols import SymbolIndex
+    old = tmp_path / "old.db"
+    shutil.copy(idx.path, old)
+    con = sqlite3.connect(old)
+    con.execute("ALTER TABLE symbols DROP COLUMN display_hint")
+    con.commit()
+    con.close()
+    legacy = SymbolIndex(old)
+    assert not legacy.has_display_hints
+    assert legacy.resolve("SNMPv2-MIB::sysDescr", ["pysnmp"]).display_hint is None

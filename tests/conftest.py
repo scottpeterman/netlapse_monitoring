@@ -15,7 +15,7 @@ CREATE TABLE group_modules(grp TEXT NOT NULL, module TEXT NOT NULL, module_id IN
                            role TEXT NOT NULL, PRIMARY KEY(grp, module));
 CREATE TABLE symbols(module_id INTEGER NOT NULL, name TEXT NOT NULL, oid TEXT NOT NULL, kind TEXT NOT NULL,
                      syntax TEXT, base_type TEXT, access TEXT, units TEXT, enums TEXT, row_index TEXT,
-                     PRIMARY KEY(module_id, name));
+                     display_hint TEXT, PRIMARY KEY(module_id, name));
 CREATE TABLE aliases(module_id INTEGER NOT NULL, original TEXT NOT NULL, name TEXT NOT NULL,
                      PRIMARY KEY(module_id, original));
 """
@@ -37,7 +37,8 @@ def idx(tmp_path):
         ("juniper", "JUNIPER-MIB", 3, "own"), ("juniper", "IF-MIB", 2, "dep"),
         ("juniper", "SHADOW-MIB", 7, "own"),
         ("zscaler", "ZS-MIB", 4, "own"), ("cambium", "CAMBIUM-MIB", 5, "own")])
-    con.executemany("INSERT INTO symbols VALUES(?,?,?,?,?,?,?,?,?,?)", [
+    con.executemany("INSERT INTO symbols(module_id, name, oid, kind, syntax, base_type, access, "
+                    "units, enums, row_index) VALUES(?,?,?,?,?,?,?,?,?,?)", [
         (1, "sysDescr", "1.3.6.1.2.1.1.1", "scalar", "DisplayString", "OctetString",
          "read-only", None, None, None),
         (2, "ifDescr", "1.3.6.1.2.1.2.2.1.2", "column", "DisplayString", "OctetString",
@@ -51,6 +52,7 @@ def idx(tmp_path):
         (7, "onlyInVendorCopy", "1.3.6.1.4.1.2636.9", "scalar", "Integer32", "Integer32",
          "read-only", None, None, None)])
     con.execute("INSERT INTO aliases VALUES(4, 'smsm_cur_conn', 'smsm-cur-conn')")
+    con.execute("UPDATE symbols SET display_hint='255a' WHERE name IN ('sysDescr', 'ifDescr')")
     con.execute("INSERT INTO meta VALUES('lnmsc', 'test')")
     con.commit()
     con.close()

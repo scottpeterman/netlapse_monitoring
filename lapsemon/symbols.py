@@ -87,6 +87,7 @@ class Symbol:
     row_index: Optional[list]   # rows: [[implied, module, column], ...]
     group: str                  # lnmsc group the module copy came from
     alias_of: Optional[str] = None   # the name as written in the reference, if it was renamed
+    display_hint: Optional[str] = None   # TEXTUAL-CONVENTION DISPLAY-HINT; lnmsc 3.5.0+ indexes
 
     def numeric(self, suffix: str = "") -> str:
         """OID with an instance suffix ('.0', '.3', ...) appended."""
@@ -110,6 +111,9 @@ class SymbolIndex:
         self._con.row_factory = sqlite3.Row
         self.groups = {r[0] for r in self._con.execute("SELECT DISTINCT grp FROM group_modules")}
         self.meta = dict(self._con.execute("SELECT key, value FROM meta").fetchall())
+        # Indexes from lnmsc before 3.5.0 have no display_hint column; Symbol.display_hint is None.
+        self.has_display_hints = any(
+            r[1] == "display_hint" for r in self._con.execute("PRAGMA table_info(symbols)"))
         self._module_ids: dict = {}
         self._cache: dict = {}
 
@@ -186,7 +190,8 @@ class SymbolIndex:
             syntax=row["syntax"], base_type=row["base_type"], access=row["access"],
             units=row["units"], enums=json.loads(row["enums"]) if row["enums"] else None,
             row_index=json.loads(row["row_index"]) if row["row_index"] else None,
-            group=group, alias_of=alias_of)
+            group=group, alias_of=alias_of,
+            display_hint=row["display_hint"] if "display_hint" in row.keys() else None)
 
     def resolve(self, ref: str, groups: Iterable[str]) -> Optional[Symbol]:
         """First match along the search path, as net-snmp's -M would find it."""

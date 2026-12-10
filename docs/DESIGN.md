@@ -41,7 +41,8 @@ device knowledge; SQLite supplies the storage.
 Vendored definitions: 829 OS files, 723 with discovery, holding 7,247 sensor,
 197 processor, 172 mempool and 23 storage entries.
 
-Measured against LibreNMS recordings and an lnmsc 3.4.0 `symbols.db`:
+Measured against LibreNMS recordings at `4abd981` and a `symbols.db` from the
+vendored lnmsc 3.5.0 with pysmi 2.0.1 (same results as the earlier 3.4.0 index):
 
 | Check | Result |
 |---|---|
@@ -145,9 +146,10 @@ polling cannot see.
 
 ### 3.5 External inputs
 
-- **`symbols.db`**, built by librenms-mibs-python
-  (`lnmsc.py <librenms>/mibs --all -o compiled_mibs --index`) from LibreNMS's
-  `mibs/` tree, about 240 MB. Detection, discovery, the trap path and the
+- **`symbols.db`**, built by lnmsc, vendored from librenms-mibs-python in
+  `tools/lnmsc/` (`tools/lnmsc/lnmsc.py <librenms>/mibs --all -o compiled_mibs --index`)
+  from LibreNMS's `mibs/` tree at the pinned commit. Only `symbols.db` is used;
+  the compiled modules are build output and are not committed. Detection, discovery, the trap path and the
   coverage tools need it. lapsemon records the lnmsc version it was built with
   (`meta` table) and warns when it is older than the version lapsemon expects.
 - **One pinned upstream commit** (**Decided**) for the vendored definitions,
@@ -172,11 +174,11 @@ It scores each module separately (os, sensors, processors, mempools, storage,
 then ports and the rest as they land) and skips modules that are not
 implemented, so the pass rate means something from the first run.
 
-**Baseline** (no symbol index, 1,522 fixtures with a recording):
+**Baseline** (with the symbol index, 1,522 fixtures with a recording):
 
 | Module | Fixtures | Rows expected | Rows exact | Notes |
 |---|---:|---:|---:|---|
-| os | 1,512 | 1,512 | 0 | Core fields only; field accuracy 72.5% |
+| os | 1,512 | 1,512 | 0 | Core fields only; field accuracy 73.2% (72.5% without the index) |
 | sensors | 963 | 51,803 | 0 | not implemented |
 | processors | 654 | 2,338 | 0 | not implemented |
 | mempools | 542 | 1,450 | 0 | not implemented |
@@ -262,9 +264,8 @@ metadata in `symbols.db`, with no text round-trip:
 
 Each rule is ported from upstream source and net-snmp's display logic, never
 written from memory, and is confirmed by `golden_discover.py`. Type and flag
-rules come first. Display hints need a `display_hint` column in the lnmsc
-`symbols` table (librenms-mibs-python); until then MAC display relies on the
-upstream mock's OID list.
+rules come first. Display hints are indexed: the vendored lnmsc (3.5.0) writes
+`symbols.display_hint`, and `Symbol.display_hint` carries it.
 
 ### 4.4 Device inventory and credentials
 
