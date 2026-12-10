@@ -1,6 +1,6 @@
 # lapsemon design and roadmap
 
-Status as of 2026-12-10, against commit `6dd71e6`. Items marked **Decided** are
+Status as of 2026-12-10, against commit `91ba25a`. Items marked **Decided** are
 settled. Items marked **Proposed** are the current recommendation and are open
 to change. Open questions are collected at the end.
 
@@ -22,7 +22,7 @@ device knowledge; SQLite supplies the storage.
 | Stage | State | Module |
 |---|---|---|
 | OS definitions: load, validate, detect | done | `lapsemon.defs` |
-| Storage schemas and rollups | done, raw layout to change (Section 7) | `lapsemon.db`, `lapsemon/schema/` |
+| Storage schemas and rollups | done; state schema to regenerate (Section 6), raw layout to change (Section 7) | `lapsemon.db`, `lapsemon/schema/` |
 | MIB symbol resolution | done | `lapsemon.symbols` |
 | Recorded-device probe, golden detection | done | `lapsemon.recorded`, `tools/golden_detect.py` |
 | YAML discovery engine | not started | |
@@ -61,7 +61,7 @@ edits) go to `state.db` directly from the CLI or API (Section 3.3).
 
 | File | Owner | Holds | Retention |
 |---|---|---|---|
-| `state.db` | poller | current state (55 tables ported from LibreNMS), `eventlog`, alert state, event cursors | state: none |
+| `state.db` | poller | current state (tables ported from LibreNMS, Section 6), `eventlog`, alert state, event cursors; no secrets | state: none |
 | `metrics.db` | poller | time series: `series`, raw samples (Section 7), `rollup_1h`, `rollup_1d` | raw 7 days, 1h 90 days, 1d kept |
 | `events.db` | receiver | `syslog`, `traps`, `repoll_queue` | 30 days |
 
@@ -207,9 +207,13 @@ Addresses are priority 1 because event source matching depends on them
 
 ### 4.4 Device inventory and credentials
 
-The `devices` table already carries the polling credential columns
-(`community`, `authlevel`, `authname`, `authpass`, `authalgo`, `cryptopass`,
-`cryptoalgo`, `snmpver`, `port`, `transport`, `timeout`, `retries`).
+Upstream moved credentials off `devices` in October 2026: the SNMP credential
+and transport columns are gone, replaced by `secrets` (encrypted with the
+Laravel application key) and `device_polling_methods` (one row per device and
+method: `method_type`, `enabled`, `affects_availability`, `secret_id`,
+`settings`, `last_check_*`). lapsemon keeps `device_polling_methods` with its
+upstream columns, except that `secret_id` becomes `credential_name`, a reference
+into the Secure Cartography 2 vault. `secrets` is not ported.
 
 **Decided:** lapsemon does not find devices itself (no LibreNMS-style
 autodiscovery). Devices come from topology maps produced by Secure
@@ -225,7 +229,7 @@ already in `devices`.
 | top-level key, `node_details.metadata.sys_name`, `metadata.fqdn` | identity, `devices.hostname`, `devices.sysName` |
 | `node_details.ip` | management address (`devices.ip`) |
 | `node_details.platform`, `vendor`, `model`, `os_version` | hints shown at review; not used for `os` |
-| `node_details.metadata.credential_used` | name of a credential profile; never the secret |
+| `node_details.metadata.credential_used` | name of a vault credential; never the secret |
 | `peers` (CDP / LLDP neighbors, `connections` port pairs) | peer-only candidates, and the expected topology |
 
 **Staging.** `lapsemon import <map.json>` writes candidates to
@@ -242,18 +246,37 @@ already in `devices`.
   by default.
 - `lapsemon staging list` shows the diff; `lapsemon staging approve` takes
   all, a filter, or a list; `--auto` approves new and changed non-peer rows.
-- Approval resolves the credential name, runs lapsemon's own SNMP detection to
-  set `os` (the map's `platform` is only a hint), inserts or updates
-  `devices`, and queues the device for discovery.
+- Approval resolves the credential name in the vault, runs lapsemon's own SNMP
+  detection to set `os` (the map's `platform` is only a hint), inserts or
+  updates `devices` and its `device_polling_methods` rows, and queues the
+  device for discovery.
 - CSV lists and NetBox are later adapters into the same table.
 
-**Credential profiles.** `credential_profiles` in `state.db` holds named SNMP
-settings (v2c community, or v3 user, auth and priv). A staged device resolves
-`credential_used` by name at approval, so profiles named like the Secure
-Cartography vault entries need no mapping. Secrets never travel in map files,
-and lapsemon does not read the Secure Cartography vault. `state.db` is created
-with mode `600`, since `devices` keeps credentials in plaintext as upstream
-does.
+**Credentials.** **Decided:** lapsemon reads the Secure Cartography 2 vault
+(`~/.seccart2/credentials.db`, `SECCART2_HOME` honoured) read-only, so one set
+of credentials serves both tools and a credential name in a map resolves with
+no mapping.
+
+- The vault is SQLite with per-credential secrets encrypted by Fernet under a
+  key derived from the master password (PBKDF2-HMAC-SHA256, 480,000
+  iterations, salt in `vault_metadata`). Types: SSH (password or key), SNMP
+  v2c, SNMP v3 (auth and priv protocols, `context_name` in `settings_json`).
+- lapsemon does not use seccart2's `CredentialVault` class: it opens
+  connections read-write, creates the directory, and may initialise or migrate
+  the schema. lapsemon has its own reader that opens
+  `file:...credentials.db?mode=ro`, checks the vault `schema_version` it
+  supports (1 today), and uses the same key derivation. It never writes, so
+  usage counters (`last_used_at`, `use_count`) are not touched and seccart2
+  stays the only writer of the file.
+- The poller and receiver unlock once at start from `SCNG_VAULT_PASSWORD`,
+  supplied under systemd from a mode `600` `EnvironmentFile` or
+  `LoadCredential=`. Decrypted credentials are cached in memory by name; the
+  cache reloads when the vault file's mtime changes.
+- The key derivation and Fernet code are shared with seccart2, not depended on
+  as a package (seccart2 pulls in PyQt6, WebEngine and `paramiko<4`); the
+  `creds` module depends only on `cryptography` and is a candidate for a
+  standalone package both import.
+- `state.db` holds no secrets.
 
 **Expected topology.** **Decided:** history is kept per map.
 
@@ -277,15 +300,19 @@ does.
   default, older ones are pruned with their rows.
 
 SNMPv3 traps use separate credentials: USM users and, for traps, each sender's
-engine ID (for informs, the receiver's). **Proposed:** a `trap_users` table in
-`state.db` (user, auth and priv settings, optional engine ID), read by the
-receiver at start and on change.
+engine ID (for informs, the receiver's). **Decided:** trap users are SNMP v3
+vault credentials tagged `trap`, with the sender's engine ID in
+`settings_json` (not secret). The receiver loads them at start and on vault
+change. No `trap_users` table.
 
 ### 4.5 Poller
 
 - Availability loop: ICMP every 60 seconds by default, independent of the SNMP
-  cycle; writes `devices.status`, `status_reason`, `last_ping`,
-  `last_ping_timetaken` and `device_outages` (Section 3.4).
+  cycle; writes `devices.status`, `status_reason`, `device_outages`, and the
+  ping columns of `device_stats` (`ping_last_timestamp`, `ping_rtt_*`,
+  `ping_loss_*`). Upstream moved ping results there from `devices`; the vendored
+  alert rules and the `ping_rtt_variance_perc` / `ping_loss_variance_perc`
+  macros read them (Section 3.4).
 - Scheduler with per-device intervals, and a re-poll path fed by
   `repoll_queue` through the cursor in `event_cursors`.
 - Counter to rate conversion: 32 and 64-bit wrap, sysUpTime reset, missed polls.
@@ -430,7 +457,7 @@ parsed the wire message. None cover Junos, EOS or NX-OS.
   miss cache. Lookups read `state.db` through a read-only attach.
 - Trap decoding for v1, v2c and v3, plus informs. Names come from `symbols.db`
   (`SymbolIndex.name_for`), so no MIBs are loaded in the trap path. v3
-  credentials come from `trap_users` (Section 4.4).
+  credentials are vault credentials tagged `trap` (Section 4.4).
 - Difference from upstream: unknown senders are stored with a NULL `device_id`.
 - Batched commits every few hundred milliseconds and a per-source rate cap.
 - Ports 162 and 514 are privileged. **Proposed:** the receiver runs unprivileged
@@ -486,12 +513,35 @@ of 5,000 rows so the write lock is released between batches. `traps` and
   snmptrapd text format; usable for which entity a trap points at, not for PDU
   decoding.
 
-## 6. Schema gaps
+## 6. Schema
 
-`state.db` ports 55 of roughly 150 LibreNMS tables.
+**Decided:** the source for `state.db` is
+`lapsemon/definitions/schema/db_schema.yaml`, LibreNMS's validator schema,
+vendored at the pinned commit with the definitions (Section 3.5). Upstream
+keeps it in step with its migrations.
+
+The previous source, `database/schema/mysql-schema.sql`, is a Laravel schema
+dump that upstream regenerates rarely: at `4abd981` it stops at migration
+`2025_05_25` and 105 migrations follow it, 34 of them on ported tables. The
+current `state_schema.sql` is generated from it and is out of date (for
+example, it still has the dropped `devices` credential columns and no
+`device_stats`).
+
+`db_schema.yaml` was checked against a `mysqldump --no-data` of a running
+LibreNMS instance (`php82` branch, 430 migrations): the two agree on every
+table except the six changed by the 17 migrations that instance lacks. The
+YAML marks generated columns but does not carry their expressions; the two in
+`device_stats` (`ping_rtt_diff_avg_last`, `ping_rtt_diff_prev_last`) are
+supplied by the generator. A dump of a migrated database stays usable as a
+cross-check.
+
+Tables added to the current 55:
 
 | Add | Why |
 |---|---|
+| `device_stats` | ping results (Section 4.5); read by vendored alert rules |
+| `device_polling_methods` | per-device polling method and vault credential name (Section 4.4) |
+| `alert_faults`, `alert_operations`, `alert_operation_segments`, `alert_operation_transport_map` | upstream alerting rework; `alert_rules.alert_operation_id`, `alert_log.fault_id` |
 | `ospfv3_instances`, `ospfv3_areas`, `ospfv3_ports`, `ospfv3_nbrs` | OSPFv2 is ported, v3 is not |
 | `alert_transport_groups`, `transport_group_transport` | `alert_transport_map.transport_or_group_id` can point at a group |
 | `entPhysical_state`, `entityState` | FRU and module operational state |
@@ -499,8 +549,8 @@ of 5,000 rows so the write lock is released between batches. `traps` and
 | `port_groups`, `port_group_port` | port grouping for alert scoping |
 | `component`, `component_prefs`, `component_statuslog` | generic bucket several upstream modules use |
 | `customoids` | user-defined OIDs |
-| `event_cursors`, `trap_users` | new, Sections 3.3 and 4.4 |
-| `device_staging`, `credential_profiles`, `topology_imports`, `topology_expected` | new, Section 4.4 |
+| `event_cursors` | new, Section 3.3 |
+| `device_staging`, `topology_imports`, `topology_expected` | new, Section 4.4 |
 
 `syslog`, `traps` and `repoll_queue` go in a new `events_schema.sql` for
 `events.db` (Section 5.4).
@@ -508,11 +558,9 @@ of 5,000 rows so the write lock is released between batches. `traps` and
 **Decided:** MPLS and pseudowire tables stay out until LSPs or L2 circuits are
 monitored; regenerating the schema is cheap.
 
-Left out on purpose: billing, users / roles / permissions, sessions, custom
-maps, dashboards, `poller_cluster*`, applications, services, wireless, and the
-vendor-specific tables.
-
-Regenerate with `tools/mysql2sqlite.py` once the table list is settled.
+Left out on purpose: `secrets` (Section 4.4), billing, users / roles /
+permissions, sessions, custom maps, dashboards, `poller_cluster*`,
+applications, services, wireless, and the vendor-specific tables.
 
 ## 7. Storage at scale
 
@@ -551,8 +599,8 @@ Estimate: 150,000 series at 5-minute polling is about 43 million rows a day.
 |---|---|---|---|
 | 1 | YAML discovery engine, widened probe protocol (typed results, context) | done stages | `golden_discover.py` vs `tests/data`, per module |
 | 2 | Ports and addresses | 1 | `tests/data` port and address sections |
-| 3 | Schema additions (Section 6), `events.db` schema, raw storage layout (Section 7), `write()` helper | none | `tests/test_db.py` |
-| 4 | SNMP transport with benchmark; device add, map import, staging, credential profiles, topology history and `topology diff` | 1 | recordings over snmpsim, the `attached_demo` map from Secure Cartography 2, then lab devices |
+| 3 | Schema generator from `db_schema.yaml` and regenerated `state.db` (Section 6), `events.db` schema, raw storage layout (Section 7), `write()` helper | none | `tests/test_db.py` |
+| 4 | SNMP transport with benchmark; read-only vault reader; device add, map import, staging, topology history and `topology diff` | 1 | recordings over snmpsim, the `attached_demo` map from Secure Cartography 2, then lab devices |
 | 5 | Poller, availability loop | 2, 3, 4 | recordings replayed over time |
 | 6 | Events: receiver, trap handlers, syslog hooks | 2, 3, 5 | ported upstream tests, captured syslog lines, replayed traps |
 | 7 | BGP, links, OSPF, IS-IS, inventory modules; topology comparison against imported maps | 5 | `tests/data`; imported map vs discovered links |
@@ -568,7 +616,8 @@ Estimate: 150,000 series at 5-minute polling is about 43 million rows a day.
    storm, and time-bounded `LIKE` queries cover the first needs.
 3. A JSON syslog sink in the API, as upstream has. **Proposed:** deferred until
    the API has authentication.
-4. `trap_users` shape and how engine IDs are learned (Section 4.4).
+4. How trap sender engine IDs are learned, beyond entering them by hand
+   (Section 4.4).
 5. Receiver port binding: `CAP_NET_BIND_SERVICE` or a port redirect
    (Section 5.3).
 6. pysnmp walk throughput on the largest tables; the benchmark in Section 4.3
@@ -578,4 +627,7 @@ Answered since the previous revision: golden detection miss rate (none with a
 symbol index, Section 2); SNMP library (pysnmp first behind an interface,
 Section 4.3); raw sample layout (Section 7); TCP syslog (UDP first,
 Section 5.3); MPLS tables (out, Section 6); trap handlers (re-poll hint only,
-Section 5.5); expected topology history (kept per map, Section 4.4).
+Section 5.5); expected topology history (kept per map, Section 4.4);
+credentials (Secure Cartography 2 vault, read-only, Section 4.4); trap users
+(vault credentials tagged `trap`, Section 4.4); schema source
+(`db_schema.yaml`, Section 6).
