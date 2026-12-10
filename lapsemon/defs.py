@@ -297,7 +297,10 @@ def render_template(
 # --------------------------------------------------------------------------
 
 class SnmpProbe(Protocol):
-    """What detect() needs for snmpget / snmpwalk rules. OIDs may be numeric or MIB::name."""
+    """What detect() needs for snmpget / snmpwalk rules. OIDs may be numeric or MIB::name.
+
+    lapsemon.snmp.Probe implements it over any SnmpTransport.
+    """
 
     def get(self, oid: str, mib_dir: Optional[str], options: Optional[str]) -> Optional[str]: ...
 

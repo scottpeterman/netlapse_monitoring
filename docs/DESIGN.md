@@ -1,6 +1,6 @@
 # lapsemon design and roadmap
 
-Status as of 2026-12-10, against commit `91ba25a`. Items marked **Decided** are
+Status as of 2026-12-10, against commit `7dada3a`. Items marked **Decided** are
 settled. Items marked **Proposed** are the current recommendation and are open
 to change. Open questions are collected at the end.
 
@@ -11,6 +11,8 @@ device knowledge; SQLite supplies the storage.
 
 - One host, self-hosted, no external service dependencies (no MySQL, RRD,
   snmptrapd, syslog-ng or rsyslog).
+- Pure Python (**Decided**): no net-snmp, as a library or a subprocess, so it
+  runs the same on Linux, macOS and Windows.
 - LibreNMS column names are kept in `state.db` so upstream queries, alert rules
   and test data stay usable.
 - Every database file has exactly one owning process for high-rate writes
@@ -25,6 +27,8 @@ device knowledge; SQLite supplies the storage.
 | Storage schemas and rollups | done, state schema from `db_schema.yaml` (Section 6); raw layout to change (Section 7) | `lapsemon.db`, `lapsemon/schema/` |
 | MIB symbol resolution | done | `lapsemon.symbols` |
 | Recorded-device probe, golden detection | done | `lapsemon.recorded`, `tools/golden_detect.py` |
+| Probe protocol: typed results, SNMP context, formatting layer | done (Section 4.3) | `lapsemon.snmp` |
+| Golden discovery harness | done, baseline below | `lapsemon.discover`, `tools/golden_discover.py` |
 | YAML discovery engine | not started | |
 | Hand-ported discovery modules | not started | |
 | SNMP transport | not started | |
@@ -37,12 +41,14 @@ device knowledge; SQLite supplies the storage.
 Vendored definitions: 829 OS files, 723 with discovery, holding 7,247 sensor,
 197 processor, 172 mempool and 23 storage entries.
 
-Measured against LibreNMS recordings and an lnmsc 3.4.0 `symbols.db`:
+Measured against LibreNMS recordings at `4abd981` and a `symbols.db` from the
+vendored lnmsc 3.5.0 with pysmi 2.0.1 (same results as the earlier 3.4.0 index):
 
 | Check | Result |
 |---|---|
 | OS detection, `tools/golden_detect.py` | 2,087 of 2,087 recordings (100%). Without a symbol index, about 97% |
 | `MIB::name` references in the definitions, `tools/mib_coverage.py` | 12,443 of 13,160 resolve (94.6%) |
+| Discovery, `tools/golden_discover.py`, rows matching exactly | 0% in every module: the baseline (Section 4.1) |
 
 ## 3. Architecture
 
@@ -140,17 +146,18 @@ polling cannot see.
 
 ### 3.5 External inputs
 
-- **`symbols.db`**, built by librenms-mibs-python
-  (`lnmsc.py <librenms>/mibs --all -o compiled_mibs --index`) from LibreNMS's
-  `mibs/` tree, about 240 MB. Detection, discovery, the trap path and the
+- **`symbols.db`**, built by lnmsc, vendored from librenms-mibs-python in
+  `tools/lnmsc/` (`tools/lnmsc/lnmsc.py <librenms>/mibs --all -o compiled_mibs --index`)
+  from LibreNMS's `mibs/` tree at the pinned commit. Only `symbols.db` is used;
+  the compiled modules are build output and are not committed. Detection, discovery, the trap path and the
   coverage tools need it. lapsemon records the lnmsc version it was built with
   (`meta` table) and warns when it is older than the version lapsemon expects.
 - **One pinned upstream commit** (**Decided**) for the vendored definitions,
   `tests/snmpsim` recordings and `tests/data` expected results, recorded in
   `lapsemon/definitions/UPSTREAM.md`. Expected data from one commit compared
   against definitions from another produces differences that are not bugs.
-  Definitions are vendored from `4abd981` today; they are re-vendored at the
-  commit chosen for the recordings when `golden_discover.py` lands.
+  Definitions, recordings and expected data are all taken at `4abd981`, so
+  nothing was re-vendored for `golden_discover.py`.
 
 ## 4. Missing pieces
 
@@ -166,6 +173,22 @@ Test harness: `tools/golden_discover.py` runs discovery against
 It scores each module separately (os, sensors, processors, mempools, storage,
 then ports and the rest as they land) and skips modules that are not
 implemented, so the pass rate means something from the first run.
+
+**Baseline** (with the symbol index, 1,522 fixtures with a recording):
+
+| Module | Fixtures | Rows expected | Rows exact | Notes |
+|---|---:|---:|---:|---|
+| os | 1,512 | 1,512 | 0 | Core fields only; field accuracy 73.2% (72.5% without the index) |
+| sensors | 963 | 51,803 | 0 | not implemented |
+| processors | 654 | 2,338 | 0 | not implemented |
+| mempools | 542 | 1,450 | 0 | not implemented |
+| storage | 223 | 1,365 | 0 | not implemented |
+
+`lapsemon.discover` runs Core (system OIDs, detection, `type`) and the generic
+half of the Os module (`sysContact`, `sysLocation`). Every os row still misses
+`icon`, and most miss `hardware`, `version` and `serial`; those come from the
+YAML `os` section. `icon` also needs the list of upstream image files
+(`Url::findOsImage` checks which exist).
 
 ### 4.2 Hand-ported modules
 
@@ -194,16 +217,55 @@ Addresses are priority 1 because event source matching depends on them
   return `(numeric oid, type, value)` with raw bytes for OCTET STRING. String
   formatting for detection rules is a separate layer (it starts as
   `RecordedProbe._format`), so it is the same whichever library sends packets.
-- Every call takes an optional SNMP `context`. LibreNMS uses contexts for
+  **Done:** `lapsemon.snmp` (`Varbind`, `SnmpTransport`, `Probe`);
+  `RecordedTransport` answers from recordings, `RecordedProbe` wraps it.
+- Every call takes an optional SNMP `context`. **Done:** a recording `stem`
+  with context `ctx` reads `stem@ctx.snmprec`, then `stem_ctx.snmprec` (the
+  name the upstream mock builds). LibreNMS uses contexts for
   per-VLAN bridge and FDB data on Cisco (`community@vlan`) and for per-VRF
   tables; the `@` recordings in `tests/snmpsim` are contexts.
 - The transport sits behind an interface. pysnmp (pure Python, matches
   librenms-mibs-python) is implemented first and benchmarked on large walks
   (full `ifTable` on a big chassis, BGP and route tables) before the poller is
-  built on it. A net-snmp subprocess backend, as LibreNMS uses, is the fallback
-  if pysnmp cannot keep up.
+  built on it. There is no net-snmp fallback (Section 1). If pysnmp is slow on
+  large walks, the fix is GETBULK sizing, concurrency and batching within
+  pysnmp.
 - Detection rules pass net-snmp option strings (`-OQUs` and similar); the
   formatting layer honours the ones the definitions use.
+
+**Finding (2026-12-10): two formatting profiles.** Upstream checks detection
+and discovery through different paths:
+
+- `OSDiscoveryTest` uses the snmprec mock backend: values as stored, only
+  `-On` honoured. `Probe.get` / `walk` reproduce this, and golden detection is
+  unchanged by the move (2,039 of 2,087 without an index, before and after).
+- `OSModulesTest`, which produced `tests/data`, needs a running snmpsim and
+  reads values through net-snmp and `RawSnmpResponse`. The baseline shows what
+  that adds: quoted strings are unquoted and unescaped (`"1d34"` becomes
+  `1d34`), non-printable bytes print as `.`, `Hex-STRING` output goes through
+  `StringHelpers::decodeSnmpHexText`, and the `-O` flags in the discovery YAML
+  (`-OQUs`, `-OteQUSb` and others) change enum, unit and index output.
+
+`StringHelpers::inferEncoding` is ported (`lapsemon.snmp.infer_encoding`)
+and applies to both: valid UTF-8 as is, else `0xDA` to newline, then GB,
+Windows-1252 and CP850.
+
+**Decided: value rules, not net-snmp text.** `tests/data` holds what LibreNMS
+keeps after parsing net-snmp output, not the output itself. The discovery
+engine produces those stored values directly from each `Varbind` and the MIB
+metadata in `symbols.db`, with no text round-trip:
+
+| Source | Rule |
+|---|---|
+| Value type | strings unquoted and unescaped as upstream stores them; integer types as numbers; non-printable bytes handled as the stored data shows |
+| `-O` flags in the YAML | `e` enum numbers instead of labels, `U` no units, `t` raw timeticks, `b` numeric indexes, `x` / `a` force hex or ASCII |
+| MIB metadata | enum labels, units, display hints (MAC, DateAndTime, hex strings) |
+| LibreNMS helpers | `inferEncoding` (done), `decodeSnmpHexText` |
+
+Each rule is ported from upstream source and net-snmp's display logic, never
+written from memory, and is confirmed by `golden_discover.py`. Type and flag
+rules come first. Display hints are indexed: the vendored lnmsc (3.5.0) writes
+`symbols.display_hint`, and `Symbol.display_hint` carries it.
 
 ### 4.4 Device inventory and credentials
 
@@ -626,9 +688,11 @@ Estimate: 150,000 series at 5-minute polling is about 43 million rows a day.
 5. Receiver port binding: `CAP_NET_BIND_SERVICE` or a port redirect
    (Section 5.3).
 6. pysnmp walk throughput on the largest tables; the benchmark in Section 4.3
-   decides whether the net-snmp backend is needed.
+   sets GETBULK sizes and poller concurrency (there is no net-snmp fallback).
 
-Answered since the previous revision: golden detection miss rate (none with a
+Answered since the previous revision: net-snmp (not used, pure Python,
+Section 1); discovery value formatting (value rules from typed results,
+Section 4.3); golden detection miss rate (none with a
 symbol index, Section 2); SNMP library (pysnmp first behind an interface,
 Section 4.3); raw sample layout (Section 7); TCP syslog (UDP first,
 Section 5.3); MPLS tables (out, Section 6); trap handlers (re-poll hint only,

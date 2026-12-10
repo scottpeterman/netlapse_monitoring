@@ -221,3 +221,8 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+# lapsemon
+data/
+*.db
+compiled_mibs/

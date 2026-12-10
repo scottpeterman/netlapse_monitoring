@@ -1,0 +1,59 @@
+"""Shared fixtures."""
+
+import json
+import sqlite3
+
+import pytest
+
+from lapsemon.symbols import SymbolIndex
+
+# Same layout lnmsc --index writes.
+SCHEMA = """
+CREATE TABLE meta(key TEXT PRIMARY KEY, value TEXT);
+CREATE TABLE modules(id INTEGER PRIMARY KEY, name TEXT NOT NULL, source TEXT NOT NULL, UNIQUE(name, source));
+CREATE TABLE group_modules(grp TEXT NOT NULL, module TEXT NOT NULL, module_id INTEGER NOT NULL,
+                           role TEXT NOT NULL, PRIMARY KEY(grp, module));
+CREATE TABLE symbols(module_id INTEGER NOT NULL, name TEXT NOT NULL, oid TEXT NOT NULL, kind TEXT NOT NULL,
+                     syntax TEXT, base_type TEXT, access TEXT, units TEXT, enums TEXT, row_index TEXT,
+                     display_hint TEXT, PRIMARY KEY(module_id, name));
+CREATE TABLE aliases(module_id INTEGER NOT NULL, original TEXT NOT NULL, name TEXT NOT NULL,
+                     PRIMARY KEY(module_id, original));
+"""
+
+
+@pytest.fixture
+def idx(tmp_path):
+    path = tmp_path / "symbols.db"
+    con = sqlite3.connect(path)
+    con.executescript(SCHEMA)
+    mods = [(1, "SNMPv2-MIB", "pysnmp"), (2, "IF-MIB", "IF-MIB"),
+            (3, "JUNIPER-MIB", "juniper/JUNIPER-MIB"), (4, "ZS-MIB", "zscaler/ZS-MIB"),
+            (5, "CAMBIUM-MIB", "cambium/600/CAMBIUM-MIB"), (6, "SHADOW-MIB", "SHADOW-MIB"),
+            (7, "SHADOW-MIB", "juniper/SHADOW-MIB")]
+    con.executemany("INSERT INTO modules VALUES(?,?,?)", mods)
+    con.executemany("INSERT INTO group_modules VALUES(?,?,?,?)", [
+        ("pysnmp", "SNMPv2-MIB", 1, "builtin"), ("standard", "IF-MIB", 2, "own"),
+        ("standard", "SHADOW-MIB", 6, "own"),
+        ("juniper", "JUNIPER-MIB", 3, "own"), ("juniper", "IF-MIB", 2, "dep"),
+        ("juniper", "SHADOW-MIB", 7, "own"),
+        ("zscaler", "ZS-MIB", 4, "own"), ("cambium", "CAMBIUM-MIB", 5, "own")])
+    con.executemany("INSERT INTO symbols(module_id, name, oid, kind, syntax, base_type, access, "
+                    "units, enums, row_index) VALUES(?,?,?,?,?,?,?,?,?,?)", [
+        (1, "sysDescr", "1.3.6.1.2.1.1.1", "scalar", "DisplayString", "OctetString",
+         "read-only", None, None, None),
+        (2, "ifDescr", "1.3.6.1.2.1.2.2.1.2", "column", "DisplayString", "OctetString",
+         "read-only", None, None, None),
+        (3, "jnxOperatingState", "1.3.6.1.4.1.2636.3.1.13.1.6", "column", "Integer32",
+         "Integer32", "read-only", None, json.dumps({"running": 2, "down": 6}), None),
+        (4, "smsm-cur-conn", "1.3.6.1.4.1.99.1", "scalar", "Integer32", "Integer32",
+         "read-only", None, None, None),
+        (5, "cambiumTemp", "1.3.6.1.4.1.161.1", "scalar", "Integer32", "Integer32",
+         "read-only", "C", None, None),
+        (7, "onlyInVendorCopy", "1.3.6.1.4.1.2636.9", "scalar", "Integer32", "Integer32",
+         "read-only", None, None, None)])
+    con.execute("INSERT INTO aliases VALUES(4, 'smsm_cur_conn', 'smsm-cur-conn')")
+    con.execute("UPDATE symbols SET display_hint='255a' WHERE name IN ('sysDescr', 'ifDescr')")
+    con.execute("INSERT INTO meta VALUES('lnmsc', 'test')")
+    con.commit()
+    con.close()
+    return SymbolIndex(path)

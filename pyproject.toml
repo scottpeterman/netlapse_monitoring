@@ -14,6 +14,8 @@ dependencies = ["PyYAML>=6.0"]
 
 [project.optional-dependencies]
 dev = ["pytest>=8"]
+# builds symbols.db with tools/lnmsc (pure Python)
+mibs = ["pysmi>=1.6.2", "pysnmp>=7.1.21"]
 
 [project.scripts]
 lapsemon = "lapsemon.cli:main"

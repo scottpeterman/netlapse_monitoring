@@ -1,49 +1,85 @@
 #!/usr/bin/env python3
 """
-lapsemon.recorded - answer SNMP get/walk from snmpsim .snmprec recordings.
+lapsemon.recorded - an SNMP transport that answers from snmpsim .snmprec recordings.
 
-A port of LibreNMS's tests/Mocks/SnmprecSnmpBackend (GPL-3.0-or-later): it
-reads the recording directly, with no agent and no sockets, and formats
-values the way LibreNMS's net-snmp backend returns them. It implements the
-pynms-style probe used by lapsemon.defs detection: get(oid, mib_dir, options)
-and walk(oid, mib_dir, options).
+A port of the reading half of LibreNMS's tests/Mocks/SnmprecSnmpBackend
+(GPL-3.0-or-later): no agent, no sockets. It returns typed Varbinds
+(lapsemon.snmp); lapsemon.snmp.Probe resolves names and formats strings on top.
 
-    from lapsemon.recorded import RecordedProbe
+    from lapsemon.recorded import RecordedProbe, RecordedTransport
     probe = RecordedProbe.from_file("librenms/tests/snmpsim/junos_ex.snmprec", symbols=idx)
     probe.get("SNMPv2-MIB::sysDescr.0")
-    probe.walk("IF-MIB::ifDescr")
+    probe.walk_items("IF-MIB::ifDescr")
 
-.snmprec lines are 'oid|type|value'. Types: 2 integer, 4 string, 4x hex
-string, 6 OID, 64 IpAddress, 65 Counter32, 66 Gauge32, 67 TimeTicks,
-70 Counter64. Files with '@' in the name hold an SNMP context.
+.snmprec lines are 'oid|type|value'. Types: 2 integer, 4 string, 5 null,
+6 OID, 64 IpAddress, 65 Counter32, 66 Gauge32, 67 TimeTicks, 68 Opaque,
+70 Counter64; an 'x' suffix means the value is hex. Like the LibreNMS backend,
+4 strings are trimmed and 6 OIDs lose their dots at either end.
+
+Contexts: a recording 'stem' with context 'ctx' is read from 'stem@ctx.snmprec'
+(snmpsim's community@context, the names in LibreNMS tests/snmpsim), or
+'stem_ctx.snmprec' (the name LibreNMS's mock builds) when that is absent. A
+context with no recording answers as an empty agent.
 """
 
 from __future__ import annotations
 
-import re
+import ipaddress
 from pathlib import Path
-from typing import Iterable, Optional
+from typing import Optional, Sequence
 
-__all__ = ["RecordedProbe", "parse_snmprec", "oid_key"]
+from .snmp import (COUNTER32, COUNTER64, GAUGE32, INTEGER, IP_ADDRESS, NO_SUCH_INSTANCE, NULL,
+                   OBJECT_IDENTIFIER, OCTET_STRING, OPAQUE, TIMETICKS, Probe, Varbind, oid_key)
 
-NO_SUCH_INSTANCE = "No Such Instance currently exists at this OID"
+__all__ = ["RecordedTransport", "RecordedProbe", "parse_snmprec", "oid_key"]
 
-# Hex strings LibreNMS shows as MAC addresses (it has no MIB knowledge in the mock).
-_MAC_OIDS = ("1.3.6.1.2.1.2.2.1.6", "1.3.6.1.2.1.17.1.1.0", "1.3.6.1.4.1.890.1.5.13.13.8.1.1.20")
-
-
-def oid_key(oid: str) -> tuple:
-    """Sort key: numeric OID order, as an agent walks."""
-    return tuple(int(p) for p in oid.split(".") if p.isdigit())
+_TYPES = {"2": INTEGER, "4": OCTET_STRING, "5": NULL, "6": OBJECT_IDENTIFIER, "64": IP_ADDRESS,
+          "65": COUNTER32, "66": GAUGE32, "67": TIMETICKS, "68": OPAQUE, "70": COUNTER64}
+_INTS = {"2", "65", "66", "67", "70"}
 
 
-def _mac(hexstr: str) -> str:
-    h = re.sub(r"[^0-9A-Fa-f]", "", hexstr).lower().rjust(12, "0")[-12:]
-    return ":".join(h[i:i + 2] for i in range(0, 12, 2))
+def _unhex(h: str) -> Optional[bytes]:
+    h = h.strip()
+    if len(h) % 2:
+        h = "0" + h
+    try:
+        return bytes.fromhex(h)
+    except ValueError:
+        return None
+
+
+def _value(code: str, data: str):
+    """(type name, value) for one snmprec entry. Unparseable values stay str."""
+    hexed = code.endswith("x")
+    base = code[:-1] if hexed else code
+    typ = _TYPES.get(base, base)
+    if base in ("4", "68"):
+        if hexed:
+            raw = _unhex(data)
+            return typ, raw if raw is not None else data
+        if base == "4":
+            data = data.strip()
+        return typ, data.encode("utf-8", errors="surrogateescape")
+    if base == "6":
+        return typ, data.strip().strip(".")
+    if base == "64":
+        if hexed:
+            raw = _unhex(data)
+            if raw is not None and len(raw) == 4:
+                return typ, str(ipaddress.IPv4Address(raw))
+        return typ, data.strip()
+    if base == "5":
+        return typ, None
+    if base in _INTS:
+        try:
+            return typ, int(data.strip(), 16 if hexed else 10)
+        except ValueError:
+            return typ, data
+    return typ, data
 
 
 def parse_snmprec(text: str) -> dict:
-    """Parse .snmprec text into {numeric oid: (type, value)}, LibreNMS mock rules."""
+    """Parse .snmprec text into {numeric oid: Varbind}, LibreNMS mock rules."""
     out = {}
     for line in text.splitlines():
         if not line.strip():
@@ -51,115 +87,81 @@ def parse_snmprec(text: str) -> dict:
         parts = line.split("|", 2)
         if len(parts) != 3:
             continue
-        oid, typ, data = parts
+        oid, code, data = parts
         oid = oid.strip().lstrip(".")
-        if typ == "4":
-            data = data.strip()
-        elif typ == "6":
-            data = data.strip(".")
-        elif typ == "4x":
-            if oid.startswith(_MAC_OIDS):
-                data = _mac(data)
-            else:
-                h = data.strip()
-                if len(h) % 2:
-                    h = "0" + h
-                try:
-                    data = bytes.fromhex(h).decode("latin-1")
-                except ValueError:
-                    pass
-        out[oid] = (typ, data)
+        typ, value = _value(code.strip(), data)
+        out[oid] = Varbind(oid, typ, value)
     return out
 
 
-def _numeric_output(options: Optional[str]) -> bool:
-    """True when net-snmp output options ask for numeric OIDs (-On, -OnQ, ...)."""
-    if not options:
-        return False
-    for tok in str(options).split():
-        if tok.startswith("-O") and "n" in tok[2:]:
-            return True
-    return False
+def _read(path: Path) -> dict:
+    # surrogateescape keeps undecodable bytes intact through to the OCTET STRING value
+    return parse_snmprec(path.read_bytes().decode("utf-8", errors="surrogateescape"))
 
 
-class RecordedProbe:
-    """SnmpProbe over one recording. symbols resolves MIB::name and formats OID values."""
-
-    def __init__(self, records: dict, symbols=None, name: str = ""):
-        self.name = name
+class _Recording:
+    def __init__(self, records: dict):
         self.records = records
-        self._sorted = sorted(records, key=oid_key)
-        self.symbols = symbols
-        self.unresolved: list = []      # MIB::names asked for that could not be translated
+        self.sorted = sorted(records, key=oid_key)
+
+
+class RecordedTransport:
+    """SnmpTransport over one recording, plus its context recordings when given a path."""
+
+    def __init__(self, records: dict, name: str = "", path: Optional[Path] = None):
+        self.name = name
+        self.path = path
+        self._by_context = {None: _Recording(records)}
+
+    @classmethod
+    def from_file(cls, path: "str | Path") -> "RecordedTransport":
+        p = Path(path)
+        return cls(_read(p), name=p.stem, path=p)
+
+    @property
+    def records(self) -> dict:
+        return self._by_context[None].records
+
+    def _recording(self, context: Optional[str]) -> _Recording:
+        context = context or None
+        rec = self._by_context.get(context)
+        if rec is None:
+            records = {}
+            if self.path is not None:
+                for cand in (f"{self.path.stem}@{context}", f"{self.path.stem}_{context}"):
+                    f = self.path.with_name(cand + self.path.suffix)
+                    if f.is_file():
+                        records = _read(f)
+                        break
+            rec = self._by_context[context] = _Recording(records)
+        return rec
+
+    def get_items(self, oids: Sequence[str], context: Optional[str] = None) -> list:
+        records = self._recording(context).records
+        out = []
+        for oid in oids:
+            oid = oid.lstrip(".")
+            out.append(records.get(oid) or Varbind(oid, NO_SUCH_INSTANCE, None))
+        return out
+
+    def walk_items(self, oid: str, context: Optional[str] = None) -> list:
+        rec = self._recording(context)
+        num = oid.lstrip(".")
+        prefix = num + "."
+        return [rec.records[k] for k in rec.sorted if k == num or k.startswith(prefix)]
+
+
+class RecordedProbe(Probe):
+    """Probe over a RecordedTransport. Kept as the one-line entry point for tests and tools."""
+
+    def __init__(self, records: dict, symbols=None, name: str = "", path: Optional[Path] = None):
+        super().__init__(RecordedTransport(records, name=name, path=path), symbols, name=name)
 
     @classmethod
     def from_file(cls, path: "str | Path", symbols=None) -> "RecordedProbe":
         p = Path(path)
-        return cls(parse_snmprec(p.read_text(encoding="utf-8", errors="replace")), symbols,
-                   name=p.stem)
+        return cls(_read(p), symbols, name=p.stem, path=p)
 
-    # ---- helpers ----
-
-    def _groups(self, mib_dir: Optional[str]) -> list:
-        if self.symbols is None:
-            return []
-        extra = [d.strip() for d in str(mib_dir or "").split(",") if d.strip()]
-        return self.symbols.groups_for("", extra=extra)
-
-    def numeric(self, oid: str, mib_dir: Optional[str] = None) -> Optional[str]:
-        """OID as written (numeric or MIB::name[.suffix]) -> numeric without leading dot."""
-        oid = str(oid).strip()
-        if re.fullmatch(r"\.?\d+(\.\d+)*", oid):
-            return oid.lstrip(".")
-        if self.symbols is not None and "::" in oid:
-            num = self.symbols.numeric(oid, self._groups(mib_dir))
-            if num:
-                return num
-        self.unresolved.append(oid)
-        return None
-
-    def _format(self, typ: str, data: str, mib_dir: Optional[str], options: Optional[str]) -> str:
-        if typ == "6":
-            if _numeric_output(options) or self.symbols is None:
-                return "." + data
-            return self.symbols.name_for(data, self._groups(mib_dir)) or "." + data
-        return data
-
-    # ---- SnmpProbe ----
-
-    def get(self, oid: str, mib_dir: Optional[str] = None, options: Optional[str] = None) -> Optional[str]:
-        """Value, or None when the OID is absent (LibreNMS: response not valid)."""
-        num = self.numeric(oid, mib_dir)
-        if num is None or num not in self.records:
-            return None
-        typ, data = self.records[num]
-        return self._format(typ, data, mib_dir, options)
-
-    def walk(self, oid: str, mib_dir: Optional[str] = None, options: Optional[str] = None) -> Iterable[str]:
-        """Values of the OID and everything under it, in OID order."""
-        num = self.numeric(oid, mib_dir)
-        if num is None:
-            return []
-        prefix = num + "."
-        return [self._format(*self.records[k], mib_dir, options)
-                for k in self._sorted if k == num or k.startswith(prefix)]
-
-    def walk_items(self, oid: str, mib_dir: Optional[str] = None,
-                   options: Optional[str] = None) -> list:
-        """(numeric oid, value) pairs, for discovery code that needs the index."""
-        num = self.numeric(oid, mib_dir)
-        if num is None:
-            return []
-        prefix = num + "."
-        return [(k, self._format(*self.records[k], mib_dir, options))
-                for k in self._sorted if k == num or k.startswith(prefix)]
-
-    # ---- detection inputs ----
-
-    def sys_descr(self) -> str:
-        v = self.records.get("1.3.6.1.2.1.1.1.0")
-        return v[1] if v else ""
-
-    def sys_object_id(self) -> str:
-        v = self.records.get("1.3.6.1.2.1.1.2.0")
-        return ("." + v[1]) if v and v[1] else ""
+    @property
+    def records(self) -> dict:
+        return self.transport.records

@@ -9,7 +9,7 @@ pip install --break-system-packages -e ".[dev]"
 python3 -m pytest -q
 ```
 
-Expected: 39 tests pass in a few seconds.
+Expected: 48 tests pass in a few seconds.
 
 ## Quirks
 
@@ -32,14 +32,26 @@ Expected: 39 tests pass in a few seconds.
 - **SQLite 3.38 or newer** is required (`unixepoch()` in metrics_schema.sql).
   Check with `python3 -c "import sqlite3; print(sqlite3.sqlite_version)"`.
 - **Symbol index for real resolution.** Tests use a hand-built index. For the
-  coverage tool, build a real `symbols.db` with librenms-mibs-python (needs
-  the LibreNMS `mibs/` tree, about 5 minutes on 2 cores, ~240 MB):
-  `python lnmsc.py librenms/mibs --all -o /tmp/compiled --index`, then
-  `python3 tools/mib_coverage.py /tmp/compiled/symbols.db`.
-- **Golden detection needs the LibreNMS recordings** (`tests/snmpsim`, 153 MB;
-  `tests/data` is 356 MB more and only needed for discovery comparisons). Sparse
-  checkout as in the README, then `python3 tools/golden_detect.py librenms --symbols
-  /tmp/compiled/symbols.db`. About 2,100 recordings in under a minute.
+  golden and coverage tools, build a real `symbols.db` with the vendored lnmsc
+  (`pip install --break-system-packages -e ".[mibs]"`, then
+  `python3 tools/lnmsc/lnmsc.py librenms/mibs --all -o /tmp/compiled --index`;
+  needs the LibreNMS `mibs/` tree; on 2 cores about 8 minutes to compile and 3 to index, 1.1 GB of output
+  of which `symbols.db` is 247 MB), then
+  `python3 tools/mib_coverage.py /tmp/compiled/symbols.db`. pysmi 2.0.1 works.
+- **`.gitignore`** covers `data/`, `*.db` and `compiled_mibs/`.
+- **Golden detection and discovery need the LibreNMS recordings** (`tests/snmpsim`,
+  153 MB; `tests/data`, 356 MB, only for discovery). Fetch them at the pinned commit
+  with the README commands (a plain `--depth 1` clone gets upstream HEAD, which
+  does not match the vendored definitions). Then
+  `python3 tools/golden_detect.py librenms --symbols /tmp/compiled/symbols.db`
+  (about 2,100 recordings, under a minute) and
+  `python3 tools/golden_discover.py librenms --symbols /tmp/compiled/symbols.db`
+  (1,522 fixtures, about 15 seconds while only os is implemented).
+- **`tests/data` came from net-snmp, not the mock.** Upstream's module tests read a
+  running snmpsim through net-snmp, so expected strings are unquoted, unescaped and
+  shaped by `-O` flags. `Probe.get` formats like the mock (right for detection);
+  discovery builds stored values with the value rules in DESIGN Section 4.3. lapsemon
+  never uses net-snmp; it is pure Python by design.
 - **Everything is headless.** No GUI, no services to start.
 - **Databases are scratch.** `data/` and `*.db` are git-ignored; tests write
   to pytest's tmp_path.
