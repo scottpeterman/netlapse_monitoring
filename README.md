@@ -96,19 +96,43 @@ LibreNMS tree at all.
 LibreNMS tests itself against real SNMP recordings: 2,154 `tests/snmpsim/*.snmprec`
 files, and 1,564 `tests/data/*.json` files with what discovery and polling should
 store for each. `lapsemon.recorded.RecordedProbe` (a port of LibreNMS's snmprec mock
-backend) answers `get` / `walk` from a recording with no agent and no sockets, so
-the same data drives lapsemon's tests.
+backend) answers from a recording with no agent and no sockets, so the same data
+drives lapsemon's tests.
+
+The probe has two faces (`lapsemon.snmp`). `get_items` / `walk_items` return typed
+`Varbind(oid, type, value)` results, raw bytes for OCTET STRING, and take an SNMP
+context; `get` / `walk` return the strings detection rules compare against.
+
+```python
+probe = RecordedProbe.from_file("librenms/tests/snmpsim/ios_c3560.snmprec", symbols=idx)
+probe.walk_items("BRIDGE-MIB::dot1dTpFdbPort", context="10")   # reads ios_c3560@10.snmprec
+probe.get("SNMPv2-MIB::sysObjectID.0", options="-On")
+```
+
+Fetch the recordings and expected data at the commit the definitions are vendored
+from (`lapsemon/definitions/UPSTREAM.md`), about 510 MB plus 425 MB for `mibs/`:
 
 ```bash
-git clone --depth 1 --filter=blob:none --sparse https://github.com/librenms/librenms.git
-git -C librenms sparse-checkout set tests/snmpsim tests/data mibs
+git init librenms
+git -C librenms remote add origin https://github.com/librenms/librenms.git
+git -C librenms sparse-checkout set --no-cone /tests/snmpsim/ /tests/data/ /mibs/
+git -C librenms fetch --depth 1 --filter=blob:none origin 4abd981b23314166e9b53e15e6f43dce66338e0d
+git -C librenms checkout FETCH_HEAD
 python3 tools/golden_detect.py librenms --symbols ../compiled_mibs/symbols.db -o golden_detect.md
+python3 tools/golden_discover.py librenms --symbols ../compiled_mibs/symbols.db -o golden_discover.md
 ```
 
 `golden_detect.py` mirrors LibreNMS's `OSDiscoveryTest`: every recording without an
 SNMP context (`@` in the name) is assigned to the OS its file name starts with,
 detected, and compared. It reports every miss, grouped by expected and detected OS,
 with any MIB names the probe could not resolve.
+
+`golden_discover.py` follows LibreNMS's `OSModulesTest`: for every `tests/data`
+fixture it runs `lapsemon.discover` against the matching recording and compares
+each module's `discovery` tables (os, sensors, processors, mempools, storage).
+Modules lapsemon does not implement yet count every expected row as missing. The
+report gives, per module, fixtures and rows matching exactly, rows found by key,
+field accuracy, which columns miss most, and which OSes have the most rows missing.
 
 ## Layout
 
@@ -118,7 +142,9 @@ lapsemon/
   db.py                   SQLite connect / init / rollup maintenance
   cli.py                  the lapsemon command
   symbols.py              MIB::name -> OID resolution from an lnmsc symbols.db
-  recorded.py             SNMP probe that answers from .snmprec recordings
+  snmp.py                 probe protocol: typed Varbinds, transport interface, string formatting
+  recorded.py             SNMP transport that answers from .snmprec recordings
+  discover.py             per-device discovery by module (os so far)
   definitions/            vendored LibreNMS definitions (see UPSTREAM.md there)
   schema/
     state_schema.sql      77 tables ported from LibreNMS (inventory, health, routing, alerting)
@@ -128,6 +154,7 @@ tools/
   mysql2sqlite.py         regenerates state_schema.sql from the vendored db_schema.yaml
   mib_coverage.py         how many MIB::name references in the definitions resolve
   golden_detect.py        OS detection against LibreNMS's recordings
+  golden_discover.py      discovery against LibreNMS's recordings and tests/data, per module
 tests/
 ```
 

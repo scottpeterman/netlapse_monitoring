@@ -6,6 +6,10 @@ License: GPL-3.0-or-later (see LICENSE at the repository root)
 
 Files are unmodified copies.
 
+`tools/golden_detect.py` and `tools/golden_discover.py` use LibreNMS's
+`tests/snmpsim` recordings and `tests/data` expected results from the same commit;
+the README has the sparse fetch.
+
 | Path | Used by |
 |---|---|
 | `os_detection/*.yaml` | `lapsemon.defs` - OS detection rules and per-OS settings |
