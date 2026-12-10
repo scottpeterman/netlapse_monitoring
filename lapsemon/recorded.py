@@ -154,8 +154,10 @@ class RecordedTransport:
 class RecordedProbe(Probe):
     """Probe over a RecordedTransport. Kept as the one-line entry point for tests and tools."""
 
-    def __init__(self, records: dict, symbols=None, name: str = "", path: Optional[Path] = None):
-        super().__init__(RecordedTransport(records, name=name, path=path), symbols, name=name)
+    def __init__(self, records: dict, symbols=None, name: str = "", path: Optional[Path] = None,
+                 groups=None):
+        super().__init__(RecordedTransport(records, name=name, path=path), symbols, name=name,
+                         groups=groups)
 
     @classmethod
     def from_file(cls, path: "str | Path", symbols=None) -> "RecordedProbe":

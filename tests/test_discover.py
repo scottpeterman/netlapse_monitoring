@@ -26,7 +26,8 @@ def test_discover_os_row():
     probe = RecordedProbe(parse_snmprec(SNMPREC), name="t")
     got = discover(probe, DefinitionStore.load())
     assert got.os_name == "arista_eos"
-    assert set(got) == {"os"}
+    assert set(got) == {"os", "sensors"}
+    assert got["sensors"] == {}         # no sensor tables in this recording
     row = got["os"]["devices"][0]
     assert row["sysObjectID"] == ".1.3.6.1.4.1.30065.1.3011.7280.48.6"
     assert row["sysName"] == "core-sw1"                 # Device model: trim + lowercase
@@ -40,8 +41,8 @@ def test_discover_os_row():
 
 def test_unimplemented_modules_not_run():
     probe = RecordedProbe(parse_snmprec(SNMPREC), name="t")
-    got = discover(probe, DefinitionStore.load(), ["os", "sensors"])
-    assert "sensors" not in got
+    got = discover(probe, DefinitionStore.load(), ["os", "processors"])
+    assert "processors" not in got
     assert set(IMPLEMENTED) <= set(SCORED_MODULES)
 
 
@@ -59,5 +60,6 @@ def test_golden_helpers():
     act = [{"sensor_class": "temperature", "sensor_type": "x", "sensor_index": "1", "sensor_current": 39},
            {"sensor_class": "fanspeed", "sensor_type": "x", "sensor_index": "9", "sensor_current": 1}]
     t = gd.compare_table("sensors", exp, act, miss)
-    assert t == {"expected": 2, "found": 1, "exact": 0, "fields": 4, "fields_ok": 3, "extra": 1}
+    assert t == {"expected": 2, "found": 1, "exact": 0, "fields": 4, "fields_ok": 3, "extra": 1,
+                 "in_scope": 0, "in_scope_exact": 0}
     assert miss == Counter({("sensors", "sensor_current"): 1})

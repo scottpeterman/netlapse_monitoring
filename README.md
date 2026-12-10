@@ -13,8 +13,10 @@ Architecture, decisions and roadmap: [docs/DESIGN.md](docs/DESIGN.md).
 | Storage: state.db and metrics.db schemas, rollups | done (`lapsemon.db`) |
 | MIB symbol resolution (`MIB::name` -> OID, type, enums) | done (`lapsemon.symbols`) |
 | Recorded-device probe and golden detection harness | done (`lapsemon.recorded`, `tools/golden_detect.py`) |
-| SNMP transport | not started |
-| Discovery (fills devices, ports, sensors) | not started |
+| SNMP transport: pysnmp, v1/v2c/v3, GETBULK walks, contexts | done (`lapsemon.transport`) |
+| Value rules: LibreNMS's stored values from typed results, no net-snmp | done (`lapsemon.netsnmp`) |
+| Discovery: os core fields, YAML sensors (printed, not yet stored) | in progress (`lapsemon.discover`, `lapsemon.sensors`) |
+| Discovery: ports, addresses, processors, mempools, storage | not started |
 | Poller | not started |
 | Alerting | not started |
 | API / UI | not started |
@@ -38,6 +40,37 @@ lapsemon defs symbols arista_eos
 lapsemon defs detect --sysobjectid .1.3.6.1.4.1.30065.1.3011.7280.48.6 --sysdescr "Arista Networks EOS version 4.28.3M running on an Arista Networks DCS-7280SR-48C6"
 lapsemon maint --data-dir data
 ```
+
+### Discover a live device
+
+`lapsemon discover` runs detection and the implemented discovery modules against
+one device over SNMP and prints what it finds. It writes nothing yet. It needs a
+`symbols.db` (see MIB symbols below): `--symbols`, `$LAPSEMON_SYMBOLS`, or
+`compiled_mibs/symbols.db`. Secrets are never taken on the command line: they
+come from `LAPSEMON_COMMUNITY`, `LAPSEMON_AUTH_KEY` and `LAPSEMON_PRIV_KEY`, or
+a prompt.
+
+```bash
+lapsemon discover 192.0.2.10
+lapsemon discover 192.0.2.10 --v3-user monitor --auth-protocol sha256 --priv-protocol aes
+lapsemon discover 192.0.2.10 --json sw1.json --timeout 3 --max-repetitions 20
+```
+
+Against LibreNMS's `drac_c6525` recording served by snmpsim:
+
+```
+127.0.0.1: os=drac type=management sysName=<private>
+  sensors: 84 (YAML definitions only)
+    fanspeed     FAN1A                                            9116  [86 .. 21500]
+    state        PS1 Status                                       3 ok
+    ...
+  146 SNMP requests, 1114 varbinds, 1.8s
+```
+
+Sensors come only from the YAML definitions; LibreNMS's PHP sources
+(entity-sensor, legacy includes, per-OS classes) are not ported, so a device
+whose sensors live there shows fewer than LibreNMS would. `--json` writes the
+rows in LibreNMS's dump format.
 
 ```python
 from lapsemon.defs import DefinitionStore
@@ -152,7 +185,11 @@ lapsemon/
   symbols.py              MIB::name -> OID resolution from an lnmsc symbols.db
   snmp.py                 probe protocol: typed Varbinds, transport interface, string formatting
   recorded.py             SNMP transport that answers from .snmprec recordings
-  discover.py             per-device discovery by module (os so far)
+  transport.py            SNMP transport for live agents (pysnmp: v1/v2c/v3, GETBULK, contexts)
+  netsnmp.py              value rules: the strings LibreNMS stores, ported from net-snmp's printers
+  yamldisc.py             YAML discovery machinery: templates, lookups, skip_values, walkAll
+  sensors.py              YAML sensor discovery (values, limits, states)
+  discover.py             per-device discovery by module (os, sensors)
   definitions/            vendored LibreNMS definitions (see UPSTREAM.md there)
   schema/
     state_schema.sql      77 tables ported from LibreNMS (inventory, health, routing, alerting)

@@ -1,6 +1,6 @@
 # lapsemon design and roadmap
 
-Status as of 2026-12-10, against commit `7dada3a`. Items marked **Decided** are
+Status as of 2026-12-10, against commit `e4a3b9e`. Items marked **Decided** are
 settled. Items marked **Proposed** are the current recommendation and are open
 to change. Open questions are collected at the end.
 
@@ -28,10 +28,12 @@ device knowledge; SQLite supplies the storage.
 | MIB symbol resolution | done | `lapsemon.symbols` |
 | Recorded-device probe, golden detection | done | `lapsemon.recorded`, `tools/golden_detect.py` |
 | Probe protocol: typed results, SNMP context, formatting layer | done (Section 4.3) | `lapsemon.snmp` |
-| Golden discovery harness | done, baseline below | `lapsemon.discover`, `tools/golden_discover.py` |
-| YAML discovery engine | not started | |
+| Golden discovery harness | done (Section 4.1) | `lapsemon.discover`, `tools/golden_discover.py` |
+| Value rules: stored strings from typed results | done (Section 4.3) | `lapsemon.netsnmp` |
+| YAML discovery engine | sensors done, results not stored yet; os fields, processors, mempools, storage not started | `lapsemon.yamldisc`, `lapsemon.sensors` |
 | Hand-ported discovery modules | not started | |
-| SNMP transport | not started | |
+| SNMP transport | pysnmp done (v1, v2c, v3, contexts); benchmark not done | `lapsemon.transport` |
+| Live discovery command | done: `lapsemon discover HOST` prints, writes nothing | `lapsemon.cli` |
 | Device inventory and credentials path | not started | |
 | Poller, including availability checks | not started | |
 | Events: syslog and SNMP traps | not started, **in scope (Decided)** | |
@@ -48,7 +50,7 @@ vendored lnmsc 3.5.0 with pysmi 2.0.1 (same results as the earlier 3.4.0 index):
 |---|---|
 | OS detection, `tools/golden_detect.py` | 2,087 of 2,087 recordings (100%). Without a symbol index, about 97% |
 | `MIB::name` references in the definitions, `tools/mib_coverage.py` | 12,443 of 13,160 resolve (94.6%) |
-| Discovery, `tools/golden_discover.py`, rows matching exactly | 0% in every module: the baseline (Section 4.1) |
+| Discovery, `tools/golden_discover.py`: YAML sensors | 23,907 of 25,590 rows exact (93.4%); all sources 38,403 of 51,803 including state rows (Section 4.1) |
 
 ## 3. Architecture
 
@@ -174,15 +176,31 @@ It scores each module separately (os, sensors, processors, mempools, storage,
 then ports and the rest as they land) and skips modules that are not
 implemented, so the pass rate means something from the first run.
 
-**Baseline** (with the symbol index, 1,522 fixtures with a recording):
+**Current** (with the symbol index, 1,522 fixtures with a recording; the
+baseline was 0 rows exact in every module):
 
-| Module | Fixtures | Rows expected | Rows exact | Notes |
+| Module | Fixtures exact | Rows expected | Rows exact | Notes |
 |---|---:|---:|---:|---|
-| os | 1,512 | 1,512 | 0 | Core fields only; field accuracy 73.2% (72.5% without the index) |
-| sensors | 963 | 51,803 | 0 | not implemented |
-| processors | 654 | 2,338 | 0 | not implemented |
-| mempools | 542 | 1,450 | 0 | not implemented |
-| storage | 223 | 1,365 | 0 | not implemented |
+| os | 0 of 1,512 | 1,512 | 0 | Core fields only; field accuracy 73.2% |
+| sensors | 610 of 963 | 51,803 | 38,403 (74.1%) | YAML source: 23,907 of 25,590 (93.4%) |
+| processors | 0 of 654 | 2,338 | 0 | not implemented |
+| mempools | 0 of 542 | 1,450 | 0 | not implemented |
+| storage | 0 of 223 | 1,365 | 0 | not implemented |
+
+Sensor rows by `sensor_source` in `tests/data`: yaml 25,590; the rest come from
+PHP code upstream (entity-sensor 3,570, legacy 2,277, cisco-state 870, ups-mib
+721 and 20 smaller ones), plus the `state_indexes` rows. The 1,683 YAML rows
+still missing:
+
+- **MIB names that do not resolve** (about 1,750 rows across 40 fixtures at the
+  first measurement, fewer since): modules lnmsc does not compile (216 of
+  4,872), and references such as `cfwConnectionStatValue.protoIp.currentInUse`
+  that name an index by enum label.
+- **Skip rules on device fields** (`skip_values` with `device: version`): need
+  the YAML `os` fields first (airos).
+- **User functions that are PHP methods** (`\\LibreNMS\\OS\\Packetlight::convertWattToDbm`
+  and five others) and `dateToRuntime`, which depends on the current time: those
+  sensors are left out rather than stored with a wrong value.
 
 `lapsemon.discover` runs Core (system OIDs, detection, `type`) and the generic
 half of the Os module (`sysContact`, `sysLocation`). Every os row still misses
@@ -229,7 +247,11 @@ Addresses are priority 1 because event source matching depends on them
   (full `ifTable` on a big chassis, BGP and route tables) before the poller is
   built on it. There is no net-snmp fallback (Section 1). If pysnmp is slow on
   large walks, the fix is GETBULK sizing, concurrency and batching within
-  pysnmp.
+  pysnmp. **Done:** `lapsemon.transport.PysnmpTransport` (GETBULK or GETNEXT
+  walks bounded to the subtree, stop on a non-increasing OID, fall back to a
+  get on an empty walk, as snmpwalk does; v1/v2c contexts as `community@ctx`).
+  Tested against snmpsim serving recordings: results equal `RecordedTransport`'s.
+  The benchmark is still to do.
 - Detection rules pass net-snmp option strings (`-OQUs` and similar); the
   formatting layer honours the ones the definitions use.
 
@@ -266,6 +288,17 @@ Each rule is ported from upstream source and net-snmp's display logic, never
 written from memory, and is confirmed by `golden_discover.py`. Type and flag
 rules come first. Display hints are indexed: the vendored lnmsc (3.5.0) writes
 `symbols.display_hint`, and `Symbol.display_hint` carries it.
+
+**Done:** `lapsemon.netsnmp` ports net-snmp's value printers (`sprint_realloc_*`
+in `snmplib/mib.c`: strings with `-Oa`/`-Ox`/guess, hex lines of 16, enums,
+units, timeticks, hinted integers and octets, BITS, OIDs) and
+`RawSnmpResponse`'s parse (unquote, `stripslashes`, trim, encoding inference),
+then `valuesByIndex`. The printer follows the MIB type when the wire type
+matches it and the wire type otherwise, as net-snmp does. Names print from the
+module the query names first (LibreNMS loads that MIB). One gap: without `-Ob`
+net-snmp decodes indexes from the INDEX clause; lapsemon prints them numerically
+(two sensor definitions use such flags). YAML discovery sets `-Ih` almost
+everywhere, so display hints rarely apply there.
 
 ### 4.4 Device inventory and credentials
 
