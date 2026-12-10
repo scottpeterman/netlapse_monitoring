@@ -11,6 +11,8 @@ device knowledge; SQLite supplies the storage.
 
 - One host, self-hosted, no external service dependencies (no MySQL, RRD,
   snmptrapd, syslog-ng or rsyslog).
+- Pure Python (**Decided**): no net-snmp, as a library or a subprocess, so it
+  runs the same on Linux, macOS and Windows.
 - LibreNMS column names are kept in `state.db` so upstream queries, alert rules
   and test data stay usable.
 - Every database file has exactly one owning process for high-rate writes
@@ -223,8 +225,9 @@ Addresses are priority 1 because event source matching depends on them
 - The transport sits behind an interface. pysnmp (pure Python, matches
   librenms-mibs-python) is implemented first and benchmarked on large walks
   (full `ifTable` on a big chassis, BGP and route tables) before the poller is
-  built on it. A net-snmp subprocess backend, as LibreNMS uses, is the fallback
-  if pysnmp cannot keep up.
+  built on it. There is no net-snmp fallback (Section 1). If pysnmp is slow on
+  large walks, the fix is GETBULK sizing, concurrency and batching within
+  pysnmp.
 - Detection rules pass net-snmp option strings (`-OQUs` and similar); the
   formatting layer honours the ones the definitions use.
 
@@ -243,11 +246,25 @@ and discovery through different paths:
 
 `StringHelpers::inferEncoding` is ported (`lapsemon.snmp.infer_encoding`)
 and applies to both: valid UTF-8 as is, else `0xDA` to newline, then GB,
-Windows-1252 and CP850. **Proposed:** a second profile in the formatting layer
-that emulates net-snmp output plus `RawSnmpResponse` parsing for the options
-the discovery YAML uses, ported from net-snmp's `sprint_realloc_*` sources and
-upstream's parser rather than written from memory. It is the first piece of
-the YAML engine, since every discovered string goes through it.
+Windows-1252 and CP850.
+
+**Decided: value rules, not net-snmp text.** `tests/data` holds what LibreNMS
+keeps after parsing net-snmp output, not the output itself. The discovery
+engine produces those stored values directly from each `Varbind` and the MIB
+metadata in `symbols.db`, with no text round-trip:
+
+| Source | Rule |
+|---|---|
+| Value type | strings unquoted and unescaped as upstream stores them; integer types as numbers; non-printable bytes handled as the stored data shows |
+| `-O` flags in the YAML | `e` enum numbers instead of labels, `U` no units, `t` raw timeticks, `b` numeric indexes, `x` / `a` force hex or ASCII |
+| MIB metadata | enum labels, units, display hints (MAC, DateAndTime, hex strings) |
+| LibreNMS helpers | `inferEncoding` (done), `decodeSnmpHexText` |
+
+Each rule is ported from upstream source and net-snmp's display logic, never
+written from memory, and is confirmed by `golden_discover.py`. Type and flag
+rules come first. Display hints need a `display_hint` column in the lnmsc
+`symbols` table (librenms-mibs-python); until then MAC display relies on the
+upstream mock's OID list.
 
 ### 4.4 Device inventory and credentials
 
@@ -670,9 +687,11 @@ Estimate: 150,000 series at 5-minute polling is about 43 million rows a day.
 5. Receiver port binding: `CAP_NET_BIND_SERVICE` or a port redirect
    (Section 5.3).
 6. pysnmp walk throughput on the largest tables; the benchmark in Section 4.3
-   decides whether the net-snmp backend is needed.
+   sets GETBULK sizes and poller concurrency (there is no net-snmp fallback).
 
-Answered since the previous revision: golden detection miss rate (none with a
+Answered since the previous revision: net-snmp (not used, pure Python,
+Section 1); discovery value formatting (value rules from typed results,
+Section 4.3); golden detection miss rate (none with a
 symbol index, Section 2); SNMP library (pysnmp first behind an interface,
 Section 4.3); raw sample layout (Section 7); TCP syslog (UDP first,
 Section 5.3); MPLS tables (out, Section 6); trap handlers (re-poll hint only,

@@ -47,7 +47,8 @@ Expected: 46 tests pass in a few seconds.
 - **`tests/data` came from net-snmp, not the mock.** Upstream's module tests read a
   running snmpsim through net-snmp, so expected strings are unquoted, unescaped and
   shaped by `-O` flags. `Probe.get` formats like the mock (right for detection);
-  discovery needs the net-snmp profile described in DESIGN Section 4.3.
+  discovery builds stored values with the value rules in DESIGN Section 4.3. lapsemon
+  never uses net-snmp; it is pure Python by design.
 - **Everything is headless.** No GUI, no services to start.
 - **Databases are scratch.** `data/` and `*.db` are git-ignored; tests write
   to pytest's tmp_path.
