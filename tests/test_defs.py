@@ -1,6 +1,6 @@
 import pytest
 
-from pynms.defs import DefinitionStore, compare_values, php_regex, render_template
+from lapsemon.defs import DefinitionStore, compare_values, php_regex, render_template
 
 
 class NullProbe:

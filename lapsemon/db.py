@@ -1,5 +1,5 @@
 """
-pynms.db - SQLite storage: state.db (inventory, events, alerts; LibreNMS-derived
+lapsemon.db - SQLite storage: state.db (inventory, events, alerts; LibreNMS-derived
 schema) and metrics.db (time series). One writer process; readers use WAL.
 """
 
