@@ -10,6 +10,7 @@ knowledge, SQLite for storage.
 | OS definitions: load, validate, detect | done (`lapsemon.defs`) |
 | Storage: state.db and metrics.db schemas, rollups | done (`lapsemon.db`) |
 | MIB symbol resolution (`MIB::name` -> OID, type, enums) | done (`lapsemon.symbols`) |
+| Recorded-device probe and golden detection harness | done (`lapsemon.recorded`, `tools/golden_detect.py`) |
 | SNMP transport | not started |
 | Discovery (fills devices, ports, sensors) | not started |
 | Poller | not started |
@@ -88,6 +89,25 @@ failed to compile (traced through lnmsc's `compilation_report.json`), it is
 not on the OS's MIB path, it does not define the symbol, or it is not in the
 LibreNMS tree at all.
 
+## Testing against recorded devices
+
+LibreNMS tests itself against real SNMP recordings: 2,154 `tests/snmpsim/*.snmprec`
+files, and 1,564 `tests/data/*.json` files with what discovery and polling should
+store for each. `lapsemon.recorded.RecordedProbe` (a port of LibreNMS's snmprec mock
+backend) answers `get` / `walk` from a recording with no agent and no sockets, so
+the same data drives lapsemon's tests.
+
+```bash
+git clone --depth 1 --filter=blob:none --sparse https://github.com/librenms/librenms.git
+git -C librenms sparse-checkout set tests/snmpsim tests/data mibs
+python3 tools/golden_detect.py librenms --symbols ../compiled_mibs/symbols.db -o golden_detect.md
+```
+
+`golden_detect.py` mirrors LibreNMS's `OSDiscoveryTest`: every recording without an
+SNMP context (`@` in the name) is assigned to the OS its file name starts with,
+detected, and compared. It reports every miss, grouped by expected and detected OS,
+with any MIB names the probe could not resolve.
+
 ## Layout
 
 ```
@@ -96,6 +116,7 @@ lapsemon/
   db.py                   SQLite connect / init / rollup maintenance
   cli.py                  the lapsemon command
   symbols.py              MIB::name -> OID resolution from an lnmsc symbols.db
+  recorded.py             SNMP probe that answers from .snmprec recordings
   definitions/            vendored LibreNMS definitions (see UPSTREAM.md there)
   schema/
     state_schema.sql      55 tables ported from LibreNMS (inventory, health, routing, alerting)
@@ -104,6 +125,7 @@ lapsemon/
 tools/
   mysql2sqlite.py         regenerates state_schema.sql from a LibreNMS checkout
   mib_coverage.py         how many MIB::name references in the definitions resolve
+  golden_detect.py        OS detection against LibreNMS's recordings
 tests/
 ```
 

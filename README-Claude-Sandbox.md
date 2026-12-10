@@ -9,7 +9,7 @@ pip install --break-system-packages -e ".[dev]"
 python3 -m pytest -q
 ```
 
-Expected: 26 tests pass in about a second.
+Expected: 32 tests pass in a few seconds.
 
 ## Quirks
 
@@ -31,6 +31,10 @@ Expected: 26 tests pass in about a second.
   the LibreNMS `mibs/` tree, about 5 minutes on 2 cores, ~240 MB):
   `python lnmsc.py librenms/mibs --all -o /tmp/compiled --index`, then
   `python3 tools/mib_coverage.py /tmp/compiled/symbols.db`.
+- **Golden detection needs the LibreNMS recordings** (`tests/snmpsim`, 153 MB;
+  `tests/data` is 356 MB more and only needed for discovery comparisons). Sparse
+  checkout as in the README, then `python3 tools/golden_detect.py librenms --symbols
+  /tmp/compiled/symbols.db`. About 2,100 recordings in under a minute.
 - **Everything is headless.** No GUI, no services to start.
 - **Databases are scratch.** `data/` and `*.db` are git-ignored; tests write
   to pytest's tmp_path.
