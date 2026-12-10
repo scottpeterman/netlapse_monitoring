@@ -90,11 +90,11 @@ def discover_os(probe, store: DefinitionStore, core: dict) -> dict:
 
 
 def discover_sensors_module(probe, store: DefinitionStore, core: dict) -> Optional[dict]:
-    """Sources yaml and entity-sensor; other PHP sources are not ported."""
+    """Sources yaml, entity-sensor and the Cisco family's; other PHP sources are not ported."""
+    from .ports import Ports
     ports = core.get("ports")
-    if ports is None and core.get("port_lookup"):
-        from .entity_sensor import port_names
-        ports = lambda: port_names(probe)  # noqa: E731
+    if ports is None:
+        ports = Ports.from_snmp(probe) if core.get("port_lookup") else Ports.none()
     sensors, translations = discover_sensors(probe, store, core["os"], core, ports=ports)
     return dump_rows(sensors, translations)
 
@@ -106,12 +106,12 @@ IMPLEMENTED: dict = {
 
 
 def discover(probe, store: DefinitionStore, modules: Optional[list] = None,
-             port_lookup: bool = True, ports: Optional[dict] = None) -> Discovered:
+             port_lookup: bool = True, ports=None) -> Discovered:
     """Run Core, then each implemented module asked for (default: all implemented).
 
     Some modules match interfaces by ifName, as LibreNMS does from the ports the
-    ports module stored. ports ({ifName: ifIndex}) supplies them; otherwise
-    port_lookup walks IF-MIB::ifName when first needed, or, when False, there are none.
+    ports module stored. ports (lapsemon.ports.Ports) supplies them; otherwise
+    port_lookup walks IF-MIB ifName/ifDescr when first needed, or, when False, there are none.
     golden_discover passes the ports in the fixture's own test data.
     """
     core = _core(probe, store)

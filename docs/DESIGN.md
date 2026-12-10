@@ -31,7 +31,7 @@ device knowledge; SQLite supplies the storage.
 | Golden discovery harness | done (Section 4.1) | `lapsemon.discover`, `tools/golden_discover.py` |
 | Value rules: stored strings from typed results | done (Section 4.3) | `lapsemon.netsnmp` |
 | YAML discovery engine | sensors done, results not stored yet; os fields, processors, mempools, storage not started | `lapsemon.yamldisc`, `lapsemon.sensors` |
-| Hand-ported discovery modules | entity-sensor done (base trait and Arista); others not started | `lapsemon.entity_sensor` |
+| Hand-ported discovery modules | entity-sensor done (base trait, Arista, the Cisco family); cisco-count, cisco-temperature, cisco-state done; others not started | `lapsemon.entity_sensor`, `lapsemon.cisco` |
 | SNMP transport | pysnmp done (v1, v2c, v3, contexts); benchmark not done | `lapsemon.transport` |
 | Live discovery command | done: `lapsemon discover HOST` prints, writes nothing | `lapsemon.cli` |
 | Device inventory and credentials path | not started | |
@@ -50,7 +50,7 @@ vendored lnmsc 3.5.0 with pysmi 2.0.1 (same results as the earlier 3.4.0 index):
 |---|---|
 | OS detection, `tools/golden_detect.py` | 2,087 of 2,087 recordings (100%). Without a symbol index, about 97% |
 | `MIB::name` references in the definitions, `tools/mib_coverage.py` | 12,443 of 13,160 resolve (94.6%) |
-| Discovery, `tools/golden_discover.py`: ported sensor sources | 24,925 of 26,608 rows exact (93.7%): yaml 23,907 of 25,590, entity-sensor 1,018 of 1,018; all sources 39,421 of 51,803 including state rows (Section 4.1) |
+| Discovery, `tools/golden_discover.py`: ported sensor sources | 28,357 of 30,040 rows exact (94.4%): yaml 23,907 of 25,590, entity-sensor 3,302 of 3,302, cisco-state 870 of 870, cisco-temperature 272 of 272, cisco-count 6 of 6; all sources 44,559 of 51,803 including state rows (Section 4.1) |
 
 ## 3. Architecture
 
@@ -182,7 +182,7 @@ baseline was 0 rows exact in every module):
 | Module | Fixtures exact | Rows expected | Rows exact | Notes |
 |---|---:|---:|---:|---|
 | os | 0 of 1,512 | 1,512 | 0 | Core fields only; field accuracy 73.2% |
-| sensors | 628 of 963 | 51,803 | 39,421 (76.1%) | yaml 23,907 of 25,590 (93.4%); entity-sensor 1,018 of 1,018 where ported |
+| sensors | 655 of 963 | 51,803 | 44,559 (86.0%) | yaml 23,907 of 25,590 (93.4%); entity-sensor 3,302 of 3,302 and cisco-* 1,148 of 1,148 where ported |
 | processors | 0 of 654 | 2,338 | 0 | not implemented |
 | mempools | 0 of 542 | 1,450 | 0 | not implemented |
 | storage | 0 of 223 | 1,365 | 0 | not implemented |
@@ -190,11 +190,14 @@ baseline was 0 rows exact in every module):
 Sensor rows by `sensor_source` in `tests/data`: yaml 25,590; the rest come from
 PHP code upstream (entity-sensor 3,570, legacy 2,277, cisco-state 870, ups-mib
 721 and 20 smaller ones), plus the `state_indexes` rows. entity-sensor is ported
-(`lapsemon.entity_sensor`: the base trait and Arista's overrides); 2,552 of its
-rows belong to OSes whose PHP class overrides it (the Cisco family, Fortiswitch,
-XOS, Rittal, Arris) and are out of scope until those are ported. Modules that
-match interfaces (Arista DOM sensors) use the ports in the fixture's own
-`ports` test data, as upstream's test run has them. The 1,683 YAML rows still
+(`lapsemon.entity_sensor`: the base trait and Arista's overrides;
+`lapsemon.cisco`: CiscoEntitySensorMib with the IOS-XR override), as are
+cisco-count, cisco-temperature and cisco-state (`lapsemon.cisco`); 268
+entity-sensor rows belong to OSes whose PHP class overrides it (ASA, Viptela,
+Fortiswitch, XOS, Rittal, Arris) and are out of scope until those are ported.
+Modules that match interfaces and transceivers (Arista DOM sensors, Cisco
+transceiver sensors) use the ports and transceivers in the fixture's own test
+data, as upstream's test run has them (`lapsemon.ports`). The 1,683 YAML rows still
 missing:
 
 - **MIB names that do not resolve** (about 1,750 rows across 40 fixtures at the

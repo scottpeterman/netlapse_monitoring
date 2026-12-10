@@ -26,13 +26,18 @@ from typing import Optional
 from .netsnmp import Options, walk
 from .yamldisc import _php_str, php_div, php_float, php_is_numeric, php_num, php_round
 
-__all__ = ["discover_entity_sensors", "entity_sensor_scale", "entity_descr", "ported", "NOT_PORTED"]
+__all__ = ["discover_entity_sensors", "entity_sensor_scale", "entity_descr", "ported", "NOT_PORTED",
+           "CISCO", "ucwords"]
 
-NOT_PORTED = frozenset({
-    "acano", "acs", "acsw", "apic", "arris-d5", "asa", "cat1900", "catos", "cimc", "ciscoepc",
-    "ciscome1200", "ciscosce", "ciscospa", "ciscosrp", "ciscowlc", "fortiswitch", "ftd", "fxos",
-    "ios", "iosxe", "iosxr", "nxos", "ons", "pixos", "rittal-cmc-iii-pu", "rittal-lcp", "sanos",
-    "viptela", "waas", "xos"})
+NOT_PORTED = frozenset({"arris-d5", "asa", "fortiswitch", "rittal-cmc-iii-pu", "rittal-lcp",
+                        "viptela", "xos"})
+
+# OSes whose class is (or extends) Shared\Cisco: CiscoEntitySensorMib replaces the
+# entity-sensor source and the cisco-* sources run (lapsemon.cisco).
+CISCO = frozenset({
+    "acano", "acs", "acsw", "apic", "cat1900", "catos", "cimc", "ciscoepc", "ciscome1200",
+    "ciscosce", "ciscospa", "ciscosrp", "ciscowlc", "ftd", "fxos", "ios", "iosxe", "iosxr",
+    "nxos", "ons", "pixos", "sanos", "waas"})
 
 
 def ported(os_name: str) -> bool:
@@ -168,10 +173,8 @@ def _arista_sensor(s: dict, entry: dict, cache: dict, probe, groups: list) -> di
         s["group"] = "SFPs"
         m = re.search(r"for\s+([^\s:]+)", descr, re.I)
         if m and cache.get("ports") is not None:
-            if callable(cache["ports"]):         # looked up on first use: only Arista needs it
-                cache["ports"] = cache["ports"]()
             ports = cache["ports"]
-            port = ports.get(m.group(1)) or ports.get(m.group(1) + "/1")
+            port = ports.by_name(m.group(1)) or ports.by_name(m.group(1) + "/1")
             if port:
                 s["entPhysicalIndex"] = port
                 s["group"] = "transceiver"
@@ -190,22 +193,12 @@ def _arista_sensor(s: dict, entry: dict, cache: dict, probe, groups: list) -> di
     return s
 
 
-def port_names(probe, groups: Optional[list] = None) -> dict:
-    """{ifName: ifIndex} from IF-MIB, standing in for LibreNMS's PortCache::getByIfName."""
-    groups = list(groups or (probe._groups(None) if probe.symbols is not None else []))
-    out: dict = {}
-    for key, name in walk(probe, "IF-MIB::ifName", _HIDE_MIB, groups).items():
-        out.setdefault(name, key.split(".", 1)[1])
-    return out
-
-
 def discover_entity_sensors(probe, os_name: str, bad_regex: list = (), groups: Optional[list] = None,
-                            ports: Optional[dict] = None) -> list:
-    """Rows (without sensor_source) for the entity-sensor source; [] for OSes in NOT_PORTED.
+                            ports=None) -> list:
+    """Rows (without sensor_source) for the base entity-sensor source; [] for OSes in NOT_PORTED.
 
-    ports ({ifName: ifIndex}, or a callable returning it on first use) is what the
-    ports module would have stored. LibreNMS's
-    module tests run sensors without ports, so tools/golden_discover.py passes None.
+    ports (lapsemon.ports.Ports) is what the ports module stored; None for no ports.
+    The Cisco family runs lapsemon.cisco.discover_entity_sensors instead.
     """
     if not ported(os_name):
         return []

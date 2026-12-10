@@ -15,7 +15,7 @@ Architecture, decisions and roadmap: [docs/DESIGN.md](docs/DESIGN.md).
 | Recorded-device probe and golden detection harness | done (`lapsemon.recorded`, `tools/golden_detect.py`) |
 | SNMP transport: pysnmp, v1/v2c/v3, GETBULK walks, contexts | done (`lapsemon.transport`) |
 | Value rules: LibreNMS's stored values from typed results, no net-snmp | done (`lapsemon.netsnmp`) |
-| Discovery: os core fields; sensors from YAML and ENTITY-SENSOR-MIB (printed, not yet stored) | in progress (`lapsemon.discover`, `lapsemon.sensors`, `lapsemon.entity_sensor`) |
+| Discovery: os core fields; sensors from YAML, ENTITY-SENSOR-MIB and the Cisco sources (printed, not yet stored) | in progress (`lapsemon.discover`, `lapsemon.sensors`, `lapsemon.entity_sensor`, `lapsemon.cisco`) |
 | Discovery: ports, addresses, processors, mempools, storage | not started |
 | Poller | not started |
 | Alerting | not started |
@@ -67,12 +67,15 @@ Against LibreNMS's `drac_c6525` recording served by snmpsim:
   146 SNMP requests, 1114 varbinds, 1.8s
 ```
 
-Sensors come from two sources: the YAML definitions and ENTITY-SENSOR-MIB
-(entity-sensor, with Arista's overrides). LibreNMS's other PHP sources (legacy
-includes, per-OS classes, and entity-sensor on the Cisco family, Fortiswitch,
-XOS, Rittal and Arris, which override it) are not ported, so those devices show
-fewer sensors than LibreNMS would. Interfaces are matched by ifName the way
-LibreNMS matches its stored ports (one IF-MIB::ifName walk, only when a sensor
+Sensors come from the YAML definitions, ENTITY-SENSOR-MIB (entity-sensor, with
+Arista's overrides) and, on the Cisco family (ios, iosxe, iosxr, nxos and the
+rest of LibreNMS's Shared\Cisco OSes), CISCO-ENTITY-SENSOR-MIB with port and
+transceiver linking, CISCO-ENVMON-MIB temperatures and the cisco-state tables
+(envmon, FRU power, VSS, StackWise, REP, 3G). LibreNMS's other PHP sources
+(legacy includes, ups-mib, other per-OS classes, and entity-sensor on ASA,
+Viptela, Fortiswitch, XOS, Rittal and Arris) are not ported, so those devices
+show fewer sensors than LibreNMS would. Interfaces are matched the way LibreNMS
+matches its stored ports (one IF-MIB ifName/ifDescr walk, only when a sensor
 needs it). `--json` writes the rows in LibreNMS's dump format.
 
 ```python
@@ -193,6 +196,8 @@ lapsemon/
   yamldisc.py             YAML discovery machinery: templates, lookups, skip_values, walkAll
   sensors.py              sensor discovery: YAML source, source order, limits, states
   entity_sensor.py        ENTITY-SENSOR-MIB sensors (entity-sensor source, Arista overrides)
+  cisco.py                Cisco family sensors (CISCO-ENTITY-SENSOR-MIB, IOS-XR dBm, cisco-count/temperature/state)
+  ports.py                the ports and transceivers other modules match against
   discover.py             per-device discovery by module (os, sensors)
   definitions/            vendored LibreNMS definitions (see UPSTREAM.md there)
   schema/

@@ -184,6 +184,10 @@ def _limit(value: Any, from_data: bool, scale: bool, divisor: int, multiplier: i
 def _guess_limits(s: dict, high: bool, low: bool) -> None:
     """HasThresholds::guessLimits."""
     cls, cur = s["sensor_class"], s["sensor_current"]
+    if not isinstance(cur, (int, float)):
+        if not php_is_numeric(cur):
+            return                       # PHP 8 would throw on the arithmetic
+        cur = php_num(cur)                # PHP does arithmetic on numeric strings
     if high:
         s["sensor_limit"] = {
             "temperature": lambda: cur + 20, "voltage": lambda: cur * 1.15, "humidity": lambda: 70,
@@ -318,14 +322,17 @@ def _sensor_rows(cls: str, section: dict, walked: dict, os_name: str, device: di
 
 
 def discover_sensors(probe, store: DefinitionStore, os_name: str, device: Optional[dict] = None,
-                     guess_limits: bool = True, ports: Optional[dict] = None) -> tuple:
+                     guess_limits: bool = True, ports=None) -> tuple:
     """(sensor rows, state translations) for one device, from the ported sources.
 
     OS::discoverSensors order: entity-sensor (and other PHP sources), then legacy,
     then yaml; a later sensor with the same class, type and index replaces an
-    earlier one. Ported: entity-sensor (lapsemon.entity_sensor) and yaml.
+    earlier one. Ported: entity-sensor (lapsemon.entity_sensor), the Cisco family's
+    entity-sensor and cisco-* sources (lapsemon.cisco), and yaml.
+    ports is a lapsemon.ports.Ports, or None for no ports.
     """
-    from .entity_sensor import discover_entity_sensors
+    from .cisco import discover_cisco_sensors
+    from .entity_sensor import CISCO, discover_entity_sensors
     groups = probe._groups(None) if probe.symbols is not None else []
     found: dict = {}
 
@@ -334,9 +341,15 @@ def discover_sensors(probe, store: DefinitionStore, os_name: str, device: Option
 
     od = store.os.get(os_name)
     bad = (od.raw.get("bad_entity_sensor_regex") if od else None) or []
-    for s in discover_entity_sensors(probe, os_name, bad if isinstance(bad, list) else [bad], groups, ports):
-        s.update(sensor_source="entity-sensor", _states=None)
-        add(s)
+    bad = bad if isinstance(bad, list) else [bad]
+    if os_name in CISCO:
+        for source, s, states in discover_cisco_sensors(probe, os_name, bad, groups, ports):
+            s.update(sensor_source=source, _states=states)
+            add(s)
+    else:
+        for s in discover_entity_sensors(probe, os_name, bad, groups, ports):
+            s.update(sensor_source="entity-sensor", _states=None)
+            add(s)
 
     disc = store.discovery(os_name)
     yaml = disc.modules.get("sensors") or {}
@@ -359,9 +372,11 @@ def discover_sensors(probe, store: DefinitionStore, os_name: str, device: Option
 
 def ported_row(os_name: str, row: dict) -> bool:
     """Whether lapsemon can produce this expected sensor row (golden scoring scope)."""
-    from .entity_sensor import ported
+    from .entity_sensor import CISCO, ported
     src = row.get("sensor_source")
-    return src == "yaml" or (src == "entity-sensor" and ported(os_name))
+    if src == "yaml" or (src == "entity-sensor" and ported(os_name)):
+        return True
+    return os_name in CISCO and src in ("cisco-count", "cisco-temperature", "cisco-state")
 
 
 def db_double(v: Any) -> "int | float":
