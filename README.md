@@ -1,15 +1,15 @@
-# pynms
+# lapsemon
 
 Single-server network monitoring in Python: LibreNMS OS definitions for device
-knowledge, SQLite for storage. `pynms` is a working name.
+knowledge, SQLite for storage.
 
 ## Status
 
 | Stage | State |
 |---|---|
-| OS definitions: load, validate, detect | done (`pynms.defs`) |
-| Storage: state.db and metrics.db schemas, rollups | done (`pynms.db`) |
-| MIB symbol resolution (`MIB::name` -> OID, type, enums) | done (`pynms.symbols`) |
+| OS definitions: load, validate, detect | done (`lapsemon.defs`) |
+| Storage: state.db and metrics.db schemas, rollups | done (`lapsemon.db`) |
+| MIB symbol resolution (`MIB::name` -> OID, type, enums) | done (`lapsemon.symbols`) |
 | SNMP transport | not started |
 | Discovery (fills devices, ports, sensors) | not started |
 | Poller | not started |
@@ -27,17 +27,17 @@ python3 -m venv .venv
 ## Use
 
 ```bash
-pynms init --data-dir data
-pynms defs stats
-pynms defs validate
-pynms defs show junos
-pynms defs symbols arista_eos
-pynms defs detect --sysobjectid .1.3.6.1.4.1.30065.1.3011.7280.48.6 --sysdescr "Arista Networks EOS version 4.28.3M running on an Arista Networks DCS-7280SR-48C6"
-pynms maint --data-dir data
+lapsemon init --data-dir data
+lapsemon defs stats
+lapsemon defs validate
+lapsemon defs show junos
+lapsemon defs symbols arista_eos
+lapsemon defs detect --sysobjectid .1.3.6.1.4.1.30065.1.3011.7280.48.6 --sysdescr "Arista Networks EOS version 4.28.3M running on an Arista Networks DCS-7280SR-48C6"
+lapsemon maint --data-dir data
 ```
 
 ```python
-from pynms.defs import DefinitionStore
+from lapsemon.defs import DefinitionStore
 
 store = DefinitionStore.load()                      # bundled definitions
 os_name = store.detect(sys_descr, sys_object_id, probe=snmp)
@@ -61,8 +61,8 @@ type, enum values, units and row index, so nothing here loads pysnmp MIBs at
 runtime.
 
 ```python
-from pynms.defs import DefinitionStore
-from pynms.symbols import SymbolIndex
+from lapsemon.defs import DefinitionStore
+from lapsemon.symbols import SymbolIndex
 
 store = DefinitionStore.load()
 idx = SymbolIndex("compiled_mibs/symbols.db")
@@ -91,10 +91,10 @@ LibreNMS tree at all.
 ## Layout
 
 ```
-pynms/
+lapsemon/
   defs.py                 definition loader, OS detection, templates
   db.py                   SQLite connect / init / rollup maintenance
-  cli.py                  the pynms command
+  cli.py                  the lapsemon command
   symbols.py              MIB::name -> OID resolution from an lnmsc symbols.db
   definitions/            vendored LibreNMS definitions (see UPSTREAM.md there)
   schema/
@@ -113,16 +113,16 @@ tests/
   ISO-8601 UTC text. The writer sets `sensors.lastupdate`,
   `devices_attribs.updated` and `state_translations.state_lastupdated` itself.
 - `metrics.db` holds history, replacing LibreNMS's RRD files. Counters are
-  stored as per-second rates. Raw samples roll up to 1h and 1d; `pynms maint`
+  stored as per-second rates. Raw samples roll up to 1h and 1d; `lapsemon maint`
   runs the rollup and prunes raw (default 7 days) and 1h (default 90 days).
-- One writer process per database. Open connections with `pynms.db.connect()`
+- One writer process per database. Open connections with `lapsemon.db.connect()`
   so foreign keys and the busy timeout are set.
 
 To port a different table set:
 
 ```bash
 python3 tools/mysql2sqlite.py librenms/database/schema/mysql-schema.sql --list
-python3 tools/mysql2sqlite.py librenms/database/schema/mysql-schema.sql -o pynms/schema/state_schema.sql --source-ref "$(git -C librenms rev-parse --short HEAD)"
+python3 tools/mysql2sqlite.py librenms/database/schema/mysql-schema.sql -o lapsemon/schema/state_schema.sql --source-ref "$(git -C librenms rev-parse --short HEAD)"
 ```
 
 ## License

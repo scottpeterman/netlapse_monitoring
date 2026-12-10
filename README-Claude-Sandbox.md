@@ -17,11 +17,11 @@ Expected: 26 tests pass in about a second.
   live SNMP. Tests use sample sysDescr/sysObjectID strings and a `NullProbe`.
   When the SNMP transport lands, test it against recorded walk files.
 - **The definitions are bundled.** `DefinitionStore.load()` needs no LibreNMS
-  checkout. Only re-syncing (`pynms/definitions/UPSTREAM.md`) or regenerating
+  checkout. Only re-syncing (`lapsemon/definitions/UPSTREAM.md`) or regenerating
   the schema (`tools/mysql2sqlite.py`) needs one; GitHub is reachable:
   `git clone --depth 1 --filter=blob:none --sparse https://github.com/librenms/librenms.git`
   then `git -C librenms sparse-checkout set resources/definitions database/schema`.
-- **Load YAML only through `pynms.defs`.** The files are YAML 1.2; plain
+- **Load YAML only through `lapsemon.defs`.** The files are YAML 1.2; plain
   `yaml.safe_load` turns `on`/`off` state labels into booleans and fails on
   two files.
 - **SQLite 3.38 or newer** is required (`unixepoch()` in metrics_schema.sql).

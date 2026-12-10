@@ -4,7 +4,7 @@ How many MIB::name references in the OS definitions resolve to an OID.
 
 For every OS: collect each MIB::name its detection and discovery definitions
 use, resolve it along that OS's LibreNMS MIB search path with
-pynms.symbols, and classify what does not resolve. With the lnmsc
+lapsemon.symbols, and classify what does not resolve. With the lnmsc
 compilation_report.json alongside symbols.db, modules that are missing from
 the index are traced to their compile failure.
 
@@ -22,8 +22,8 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from pynms.defs import DefinitionStore, _SYMBOL_RE  # noqa: E402
-from pynms.symbols import SymbolIndex  # noqa: E402
+from lapsemon.defs import DefinitionStore, _SYMBOL_RE  # noqa: E402
+from lapsemon.symbols import SymbolIndex  # noqa: E402
 
 STATUS_TEXT = {
     "ok": "resolved",

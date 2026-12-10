@@ -2,7 +2,7 @@ import sqlite3
 
 import pytest
 
-from pynms import db
+from lapsemon import db
 
 
 @pytest.fixture()

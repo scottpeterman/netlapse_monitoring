@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
 """
-pynms.defs - load LibreNMS OS definitions (detection + discovery YAML).
+lapsemon.defs - load LibreNMS OS definitions (detection + discovery YAML).
 
-The definitions are vendored under pynms/definitions (see UPSTREAM.md there).
+The definitions are vendored under lapsemon/definitions (see UPSTREAM.md there).
 The detection logic is a port of LibreNMS\\Modules\\Core::detectOS /
 checkDiscovery and LibreNMS\\Util\\Compare (GPL-3.0-or-later).
 
-    from pynms.defs import DefinitionStore
+    from lapsemon.defs import DefinitionStore
     store = DefinitionStore.load()                       # bundled definitions
     store = DefinitionStore.load("librenms")             # a checkout, a definitions dir, or a cache .json
     os_name = store.detect(sys_descr, sys_object_id)     # fast rules only

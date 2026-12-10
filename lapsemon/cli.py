@@ -1,4 +1,4 @@
-"""pynms command line."""
+"""lapsemon command line."""
 
 from __future__ import annotations
 
@@ -7,8 +7,8 @@ import json
 import sys
 import time
 
-from pynms import __version__, db
-from pynms.defs import DefinitionStore
+from lapsemon import __version__, db
+from lapsemon.defs import DefinitionStore
 
 
 def _cmd_init(args: argparse.Namespace) -> int:
@@ -76,8 +76,8 @@ def _cmd_defs(args: argparse.Namespace) -> int:
 
 
 def build_parser() -> argparse.ArgumentParser:
-    ap = argparse.ArgumentParser(prog="pynms", description="Single-server network monitoring on LibreNMS definitions")
-    ap.add_argument("--version", action="version", version=f"pynms {__version__}")
+    ap = argparse.ArgumentParser(prog="lapsemon", description="Single-server network monitoring on LibreNMS definitions")
+    ap.add_argument("--version", action="version", version=f"lapsemon {__version__}")
     sub = ap.add_subparsers(dest="cmd", required=True)
 
     p = sub.add_parser("init", help="create state.db and metrics.db")

@@ -3,7 +3,7 @@ import sqlite3
 
 import pytest
 
-from pynms.symbols import SymbolIndex, split_ref
+from lapsemon.symbols import SymbolIndex, split_ref
 
 # Same layout lnmsc --index writes.
 SCHEMA = """

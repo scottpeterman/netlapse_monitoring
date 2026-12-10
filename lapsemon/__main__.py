@@ -1,5 +1,5 @@
 import sys
 
-from pynms.cli import main
+from lapsemon.cli import main
 
 sys.exit(main())

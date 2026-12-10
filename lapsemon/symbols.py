@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-pynms.symbols - resolve MIB::name references to numeric OIDs.
+lapsemon.symbols - resolve MIB::name references to numeric OIDs.
 
 Reads the symbols.db that lnmsc (librenms-mibs-python) writes next to its
 compiled MIBs. No pysnmp at runtime: the index already holds each object's
@@ -12,7 +12,7 @@ query names. Each LibreNMS directory maps to one lnmsc group (the root is
 'standard'; a nested dir such as 'cambium/600' maps to 'cambium'). Modules
 pysnmp ships itself (SNMPv2-MIB, ...) are always on the path.
 
-    from pynms.symbols import SymbolIndex
+    from lapsemon.symbols import SymbolIndex
     idx = SymbolIndex("compiled_mibs/symbols.db")
     groups = idx.groups_for("junos", os_group=None, mib_dir="junos")
     sym = idx.resolve("JUNIPER-MIB::jnxOperatingTemp", groups)
@@ -123,7 +123,7 @@ class SymbolIndex:
         return out
 
     def groups_for_os(self, osdef, extra: Iterable[str] = ()) -> list:
-        """Same, from a pynms.defs.OsDef."""
+        """Same, from a lapsemon.defs.OsDef."""
         return self.groups_for(osdef.name, osdef.group, osdef.mib_dir, extra)
 
     # ---- lookup ----
