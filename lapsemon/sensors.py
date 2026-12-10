@@ -12,9 +12,9 @@ Ports, from LibreNMS at the pinned commit:
     App\\Observers\\SensorObserver           limits on create (swap fixes, guessLimits)
     App\\Discovery\\Sensor                   one sensor per class, type and index
 
-Only the YAML source. LibreNMS also discovers sensors from PHP code (entity-sensor,
-legacy includes, per-OS classes); those rows carry another sensor_source and are
-out of scope here.
+Sources: yaml (here) and entity-sensor (lapsemon.entity_sensor). LibreNMS also
+discovers sensors from other PHP code (legacy includes, per-OS classes); those
+rows carry another sensor_source and are out of scope.
 
 Rows come back in the shape of the Sensors module dump (tests/data), so
 tools/golden_discover.py compares them directly:
@@ -318,20 +318,35 @@ def _sensor_rows(cls: str, section: dict, walked: dict, os_name: str, device: di
 
 
 def discover_sensors(probe, store: DefinitionStore, os_name: str, device: Optional[dict] = None,
-                     guess_limits: bool = True) -> tuple:
-    """(sensor rows, state_indexes rows) for the YAML source of one device."""
+                     guess_limits: bool = True, ports: Optional[dict] = None) -> tuple:
+    """(sensor rows, state translations) for one device, from the ported sources.
+
+    OS::discoverSensors order: entity-sensor (and other PHP sources), then legacy,
+    then yaml; a later sensor with the same class, type and index replaces an
+    earlier one. Ported: entity-sensor (lapsemon.entity_sensor) and yaml.
+    """
+    from .entity_sensor import discover_entity_sensors
+    groups = probe._groups(None) if probe.symbols is not None else []
+    found: dict = {}
+
+    def add(s: dict) -> None:
+        found[(s["sensor_class"], _php_str(s["sensor_type"]), _php_str(s["sensor_index"]))] = s
+
+    od = store.os.get(os_name)
+    bad = (od.raw.get("bad_entity_sensor_regex") if od else None) or []
+    for s in discover_entity_sensors(probe, os_name, bad if isinstance(bad, list) else [bad], groups, ports):
+        s.update(sensor_source="entity-sensor", _states=None)
+        add(s)
+
     disc = store.discovery(os_name)
     yaml = disc.modules.get("sensors") or {}
     sections = {t: yaml[t] for t in SENSOR_TYPES if isinstance(yaml.get(t), dict) and yaml[t].get("data")}
-    if not sections:
-        return [], []
-    groups = probe._groups(None) if probe.symbols is not None else []
-    walked = walk_all(probe, sections.values(), _yaml_oids(disc.modules), groups)
-    found: dict = {}
-    for cls in SENSOR_TYPES:
-        if cls in sections:
-            for s in _sensor_rows(cls, sections[cls], walked, os_name, device or {}):
-                found[(s["sensor_class"], _php_str(s["sensor_type"]), _php_str(s["sensor_index"]))] = s
+    if sections:
+        walked = walk_all(probe, sections.values(), _yaml_oids(disc.modules), groups)
+        for cls in SENSOR_TYPES:
+            if cls in sections:
+                for s in _sensor_rows(cls, sections[cls], walked, os_name, device or {}):
+                    add(s)
     sensors, translations = [], {}
     for s in found.values():
         _calculate_limits(s, guess_limits)
@@ -340,6 +355,13 @@ def discover_sensors(probe, store: DefinitionStore, os_name: str, device: Option
             translations[_php_str(s["sensor_type"])] = states
         sensors.append(s)
     return sensors, translations
+
+
+def ported_row(os_name: str, row: dict) -> bool:
+    """Whether lapsemon can produce this expected sensor row (golden scoring scope)."""
+    from .entity_sensor import ported
+    src = row.get("sensor_source")
+    return src == "yaml" or (src == "entity-sensor" and ported(os_name))
 
 
 def db_double(v: Any) -> "int | float":
