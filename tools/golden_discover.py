@@ -36,6 +36,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from lapsemon.defs import DefinitionStore  # noqa: E402
 from lapsemon.discover import IMPLEMENTED, SCORED_MODULES, discover  # noqa: E402
 from lapsemon.recorded import RecordedProbe  # noqa: E402
+from lapsemon.ports import Ports  # noqa: E402
 from lapsemon.sensors import ported_row  # noqa: E402
 
 # Columns that identify a row within its table, for matching rows that differ.
@@ -51,8 +52,8 @@ ROW_KEYS = {
 
 # Rows lapsemon can produce, per module: (table, predicate(os, row)). Other rows
 # need PHP code that is not ported.
-SCOPES = {"sensors": ("sensors", ported_row, "sensor_source yaml, and entity-sensor where the OS "
-                                             "does not override it in PHP")}
+SCOPES = {"sensors": ("sensors", ported_row, "sensor_source yaml, entity-sensor where the OS does not "
+                                             "override it in PHP (the Cisco family is ported), cisco-*")}
 
 
 def extract_variant(stem: str, os_names: set) -> tuple:
@@ -152,10 +153,9 @@ def main() -> int:
                if isinstance(data.get(m), dict) and isinstance(data[m].get("discovery"), dict)}
         # the ports the fixture's ports module stored: other modules match interfaces against them
         stored = ((data.get("ports") or {}).get("discovery") or {}).get("ports") or []
-        exp_ports = {}
-        for prow in stored:
-            if prow.get("ifName") is not None:
-                exp_ports.setdefault(str(prow["ifName"]), str(prow.get("ifIndex")))
+        # and the transceivers the transceivers module stored (their entity indexes)
+        trx = ((data.get("transceivers") or {}).get("discovery") or {}).get("transceivers") or []
+        exp_ports = Ports.from_rows(stored, [t.get("index") for t in trx if isinstance(t, dict)])
         if not exp:
             continue
         if not (simdir / f"{stem}.snmprec").is_file():

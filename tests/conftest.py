@@ -98,6 +98,56 @@ def idx(tmp_path):
          "read-only", None, None, None, None),
         (10, "entPhySensorOperStatus", "1.3.6.1.2.1.99.1.1.1.5", "column", "EntitySensorStatus",
          "Integer32", "read-only", None, json.dumps(status), None, None)])
+    # ENTITY-MIB containment, IF-MIB ifName, CISCO-ENTITY-SENSOR-MIB and CISCO-ENVMON-MIB for the Cisco tests
+    con.executemany("INSERT INTO modules VALUES(?,?,?)", [
+        (11, "CISCO-ENTITY-SENSOR-MIB", "cisco/CISCO-ENTITY-SENSOR-MIB"),
+        (12, "CISCO-ENVMON-MIB", "cisco/CISCO-ENVMON-MIB")])
+    con.executemany("INSERT INTO group_modules VALUES(?,?,?,?)", [
+        ("cisco", "CISCO-ENTITY-SENSOR-MIB", 11, "own"), ("cisco", "CISCO-ENVMON-MIB", 12, "own"),
+        ("cisco", "ENTITY-MIB", 9, "dep"), ("cisco", "ENTITY-SENSOR-MIB", 10, "dep"),
+        ("cisco", "IF-MIB", 2, "dep")])
+    classes = {"other": 1, "unknown": 2, "chassis": 3, "backplane": 4, "container": 5, "powerSupply": 6,
+               "fan": 7, "sensor": 8, "module": 9, "port": 10, "stack": 11, "cpu": 12}
+    severity = {"other": 1, "minor": 10, "major": 20, "critical": 30}
+    relation = {"lessThan": 1, "lessOrEqual": 2, "greaterThan": 3, "greaterOrEqual": 4, "equalTo": 5,
+                "notEqualTo": 6}
+    envstate = {"normal": 1, "warning": 2, "critical": 3, "shutdown": 4, "notPresent": 5, "notFunctioning": 6}
+    ces = "1.3.6.1.4.1.9.9.91.1"
+    env = "1.3.6.1.4.1.9.9.13.1.3"
+    con.executemany("INSERT INTO symbols VALUES(?,?,?,?,?,?,?,?,?,?,?)", [
+        (9, "entPhysicalContainedIn", "1.3.6.1.2.1.47.1.1.1.1.4", "column", "Integer32", "Integer32",
+         "read-only", None, None, None, None),
+        (9, "entPhysicalClass", "1.3.6.1.2.1.47.1.1.1.1.5", "column", "PhysicalClass", "Integer32",
+         "read-only", None, json.dumps(classes), None, None),
+        (2, "ifName", "1.3.6.1.2.1.31.1.1.1.1", "column", "DisplayString", "OctetString",
+         "read-only", None, None, None, "255a"),
+        (11, "entSensorType", f"{ces}.1.1.1", "column", "SensorDataType", "Integer32", "read-only", None,
+         json.dumps(types), None, None),
+        (11, "entSensorScale", f"{ces}.1.1.2", "column", "SensorDataScale", "Integer32", "read-only", None,
+         json.dumps(scales), None, None),
+        (11, "entSensorPrecision", f"{ces}.1.1.3", "column", "SensorPrecision", "Integer32", "read-only",
+         None, None, None, None),
+        (11, "entSensorValue", f"{ces}.1.1.4", "column", "SensorValue", "Integer32", "read-only", None,
+         None, None, None),
+        (11, "entSensorMeasuredEntity", f"{ces}.1.1.8", "column", "PhysicalIndexOrZero", "Integer32",
+         "read-only", None, None, None, None),
+        (11, "entSensorThresholdSeverity", f"{ces}.2.1.2", "column", "CatAlarmSeverity", "Integer32",
+         "read-write", None, json.dumps(severity), None, None),
+        (11, "entSensorThresholdRelation", f"{ces}.2.1.3", "column", "SensorThresholdRelation", "Integer32",
+         "read-write", None, json.dumps(relation), None, None),
+        (11, "entSensorThresholdValue", f"{ces}.2.1.4", "column", "SensorValue", "Integer32",
+         "read-write", None, None, None, None),
+        (12, "ciscoEnvMonTemperatureStatusTable", env, "table", None, None, None, None, None, None, None),
+        (12, "ciscoEnvMonTemperatureStatusEntry", f"{env}.1", "row", None, None, None, None, None,
+         json.dumps([[0, "CISCO-ENVMON-MIB", "ciscoEnvMonTemperatureStatusIndex"]]), None),
+        (12, "ciscoEnvMonTemperatureStatusDescr", f"{env}.1.2", "column", "DisplayString", "OctetString",
+         "read-only", None, None, None, "255a"),
+        (12, "ciscoEnvMonTemperatureStatusValue", f"{env}.1.3", "column", "Gauge32", "Gauge32",
+         "read-only", None, None, None, None),
+        (12, "ciscoEnvMonTemperatureThreshold", f"{env}.1.4", "column", "Integer32", "Integer32",
+         "read-only", None, None, None, None),
+        (12, "ciscoEnvMonTemperatureState", f"{env}.1.6", "column", "CiscoEnvMonState", "Integer32",
+         "read-only", None, json.dumps(envstate), None, None)])
     con.execute("INSERT INTO meta VALUES('lnmsc', 'test')")
     con.commit()
     con.close()

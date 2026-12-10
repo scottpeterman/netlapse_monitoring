@@ -2,6 +2,7 @@ from lapsemon.defs import DefinitionStore
 from lapsemon.entity_sensor import (NOT_PORTED, discover_entity_sensors, entity_descr,
                                     entity_sensor_scale, ucwords)
 from lapsemon.recorded import RecordedProbe, parse_snmprec
+from lapsemon.ports import Ports
 from lapsemon.sensors import discover_sensors, dump_rows
 
 ENT = "1.3.6.1.2.1.47.1.1.1.1"
@@ -52,8 +53,8 @@ def test_entity_sensors(idx):
     v = got["2"]
     assert (v["sensor_class"], v["sensor_descr"], v["sensor_current"], v["sensor_divisor"]) == \
         ("voltage", "Psu1 Input", 12.01, 1000)
-    assert discover_entity_sensors(probe, "ios") == []            # Cisco overrides it in PHP
-    assert "ios" in NOT_PORTED and "linux" not in NOT_PORTED
+    assert discover_entity_sensors(probe, "asa") == []            # ASA overrides it in PHP
+    assert "asa" in NOT_PORTED and "ios" not in NOT_PORTED and "linux" not in NOT_PORTED
     assert discover_entity_sensors(probe, "linux", ["/^cpu/"]) and \
         [s["sensor_index"] for s in discover_entity_sensors(probe, "linux", ["/^cpu/"])] == ["2"]
 
@@ -78,11 +79,11 @@ def test_arista_dom_power_and_groups(idx):
     name = r[f"{ENT}.7.100601110"].__class__(f"{ENT}.7.100601110", "OCTET STRING", b"DOM Rx Power for Ethernet1")
     r[f"{ENT}.7.100601110"] = name
     probe = RecordedProbe(r, symbols=idx, groups=["standard", "pysnmp"])
-    got = {s["sensor_index"]: s for s in discover_entity_sensors(probe, "arista_eos", ports={"Ethernet1": "1"})}
+    got = {s["sensor_index"]: s for s in discover_entity_sensors(probe, "arista_eos", ports=Ports.from_rows([{"ifName": "Ethernet1", "ifIndex": "1"}]))}
     dom = got["100601110"]
     assert (dom["sensor_class"], dom["sensor_divisor"], dom["user_func"]) == ("dbm", 10, "uw_to_dbm")
     assert round(dom["sensor_current"], 2) == -4.0
     assert (dom["group"], dom["entPhysicalIndex"]) == ("transceiver", "1")
     assert (got["100006001"]["group"], got["100006001"]["sensor_descr"]) == ("System", "Cpu Temp")
-    nop = {s["sensor_index"]: s for s in discover_entity_sensors(probe, "arista_eos", ports={})}
+    nop = {s["sensor_index"]: s for s in discover_entity_sensors(probe, "arista_eos", ports=Ports.none())}
     assert (nop["100601110"]["group"], nop["100601110"]["entPhysicalIndex"]) == ("SFPs", "100601110")
