@@ -1,6 +1,12 @@
 """
 lapsemon.db - SQLite storage: state.db (inventory, events, alerts; LibreNMS-derived
 schema) and metrics.db (time series). One writer process; readers use WAL.
+
+Connections from connect() are in autocommit mode (isolation_level=None): a
+statement outside write() commits on its own. Group writes with write(), which
+opens the transaction with BEGIN IMMEDIATE so the write lock is taken up front
+and a busy database waits out busy_timeout instead of failing on a deferred
+read-to-write upgrade.
 """
 
 from __future__ import annotations
@@ -8,8 +14,9 @@ from __future__ import annotations
 import re
 import sqlite3
 import time
+from contextlib import contextmanager
 from pathlib import Path
-from typing import Optional
+from typing import Iterator, Optional
 
 SCHEMA_DIR = Path(__file__).resolve().parent / "schema"
 STATE_DB = "state.db"
@@ -22,20 +29,37 @@ def connect(path: "str | Path", readonly: bool = False) -> sqlite3.Connection:
     """Open a database with the per-connection settings the schema expects."""
     path = Path(path)
     if readonly:
-        conn = sqlite3.connect(f"file:{path}?mode=ro", uri=True, timeout=5.0)
+        conn = sqlite3.connect(f"file:{path}?mode=ro", uri=True, timeout=5.0, isolation_level=None)
     else:
-        conn = sqlite3.connect(path, timeout=5.0)
+        conn = sqlite3.connect(path, timeout=5.0, isolation_level=None)
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA foreign_keys=ON")
     conn.execute("PRAGMA busy_timeout=5000")
     return conn
 
 
+@contextmanager
+def write(conn: sqlite3.Connection) -> Iterator[sqlite3.Connection]:
+    """
+    One write transaction: BEGIN IMMEDIATE, COMMIT on success, ROLLBACK on any
+    exception. Nesting is an error; a caller that needs one transaction per
+    device opens it once and passes the connection down.
+    """
+    if conn.in_transaction:
+        raise RuntimeError("write() called inside an open transaction")
+    conn.execute("BEGIN IMMEDIATE")
+    try:
+        yield conn
+    except BaseException:
+        conn.execute("ROLLBACK")
+        raise
+    conn.execute("COMMIT")
+
+
 def _apply(path: Path, schema_file: str) -> None:
     conn = connect(path)
     try:
         conn.executescript((SCHEMA_DIR / schema_file).read_text(encoding="utf-8"))
-        conn.commit()
     finally:
         conn.close()
 
@@ -88,7 +112,7 @@ def run_maintenance(
     if len(statements) != len(labels):
         raise RuntimeError(f"metrics_maint.sql has {len(statements)} statements, expected {len(labels)}")
     result = {}
-    with conn:
+    with write(conn):
         for label, stmt in zip(labels, statements):
             used = {k: v for k, v in params.items() if f":{k}" in stmt}
             result[label] = conn.execute(stmt, used).rowcount
