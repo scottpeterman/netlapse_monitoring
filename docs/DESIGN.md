@@ -22,7 +22,7 @@ device knowledge; SQLite supplies the storage.
 | Stage | State | Module |
 |---|---|---|
 | OS definitions: load, validate, detect | done | `lapsemon.defs` |
-| Storage schemas and rollups | done; state schema to regenerate (Section 6), raw layout to change (Section 7) | `lapsemon.db`, `lapsemon/schema/` |
+| Storage schemas and rollups | done, state schema from `db_schema.yaml` (Section 6); raw layout to change (Section 7) | `lapsemon.db`, `lapsemon/schema/` |
 | MIB symbol resolution | done | `lapsemon.symbols` |
 | Recorded-device probe, golden detection | done | `lapsemon.recorded`, `tools/golden_detect.py` |
 | YAML discovery engine | not started | |
@@ -522,10 +522,10 @@ keeps it in step with its migrations.
 
 The previous source, `database/schema/mysql-schema.sql`, is a Laravel schema
 dump that upstream regenerates rarely: at `4abd981` it stops at migration
-`2025_05_25` and 105 migrations follow it, 34 of them on ported tables. The
-current `state_schema.sql` is generated from it and is out of date (for
-example, it still has the dropped `devices` credential columns and no
-`device_stats`).
+`2025_05_25` and 105 migrations follow it, 34 of them on ported tables.
+`tools/mysql2sqlite.py` now reads the YAML by default, and
+`tests/test_schema_gen.py` checks that the committed `state_schema.sql` matches
+it.
 
 `db_schema.yaml` was checked against a `mysqldump --no-data` of a running
 LibreNMS instance (`php82` branch, 430 migrations): the two agree on every
@@ -533,11 +533,14 @@ table except the six changed by the 17 migrations that instance lacks. The
 YAML marks generated columns but does not carry their expressions; the two in
 `device_stats` (`ping_rtt_diff_avg_last`, `ping_rtt_diff_prev_last`) are
 supplied by the generator. A dump of a migrated database stays usable as a
-cross-check.
+cross-check: the dump of that instance, converted with the same table set,
+matches the YAML output column for column, index for index and key for key,
+except for the three ported tables the 17 missing migrations change
+(`sensors`, `ports_fdb`, `isis_adjacencies`).
 
-Tables added to the current 55:
+`state_schema.sql` holds 77 upstream tables: the original 55 plus these 22.
 
-| Add | Why |
+| Added | Why |
 |---|---|
 | `device_stats` | ping results (Section 4.5); read by vendored alert rules |
 | `device_polling_methods` | per-device polling method and vault credential name (Section 4.4) |
@@ -549,8 +552,10 @@ Tables added to the current 55:
 | `port_groups`, `port_group_port` | port grouping for alert scoping |
 | `component`, `component_prefs`, `component_statuslog` | generic bucket several upstream modules use |
 | `customoids` | user-defined OIDs |
-| `event_cursors` | new, Section 3.3 |
-| `device_staging`, `topology_imports`, `topology_expected` | new, Section 4.4 |
+
+lapsemon's own `state.db` tables are not upstream ports and are added with the
+stage that uses them: `event_cursors` (Section 3.3, stage 5), `device_staging`,
+`topology_imports`, `topology_expected` (Section 4.4, stage 4).
 
 `syslog`, `traps` and `repoll_queue` go in a new `events_schema.sql` for
 `events.db` (Section 5.4).
@@ -599,7 +604,7 @@ Estimate: 150,000 series at 5-minute polling is about 43 million rows a day.
 |---|---|---|---|
 | 1 | YAML discovery engine, widened probe protocol (typed results, context) | done stages | `golden_discover.py` vs `tests/data`, per module |
 | 2 | Ports and addresses | 1 | `tests/data` port and address sections |
-| 3 | Schema generator from `db_schema.yaml` and regenerated `state.db` (Section 6), `events.db` schema, raw storage layout (Section 7), `write()` helper | none | `tests/test_db.py` |
+| 3 | Schema generator from `db_schema.yaml` and regenerated `state.db` (Section 6, done), `write()` helper (done), `events.db` schema, raw storage layout (Section 7) | none | `tests/test_db.py` |
 | 4 | SNMP transport with benchmark; read-only vault reader; device add, map import, staging, topology history and `topology diff` | 1 | recordings over snmpsim, the `attached_demo` map from Secure Cartography 2, then lab devices |
 | 5 | Poller, availability loop | 2, 3, 4 | recordings replayed over time |
 | 6 | Events: receiver, trap handlers, syslog hooks | 2, 3, 5 | ported upstream tests, captured syslog lines, replayed traps |

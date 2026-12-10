@@ -16,14 +16,14 @@ def test_init_creates_both_databases(data_dir):
     metrics = db.connect(data_dir / db.METRICS_DB)
     names = db.table_names(state)
     assert {"devices", "ports", "sensors", "bgpPeers", "alerts", "eventlog"} <= set(names)
-    assert len(names) == 55
+    assert len(names) == 77
     assert set(db.table_names(metrics)) == {"series", "sample_raw", "rollup_1h", "rollup_1d", "rollup_state"}
     assert state.execute("PRAGMA journal_mode").fetchone()[0] == "wal"
 
 
 def test_init_is_repeatable(data_dir):
     db.init_all(data_dir)
-    assert len(db.table_names(db.connect(data_dir / db.STATE_DB))) == 55
+    assert len(db.table_names(db.connect(data_dir / db.STATE_DB))) == 77
 
 
 def test_state_constraints(data_dir):

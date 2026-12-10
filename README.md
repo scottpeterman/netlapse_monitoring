@@ -121,11 +121,11 @@ lapsemon/
   recorded.py             SNMP probe that answers from .snmprec recordings
   definitions/            vendored LibreNMS definitions (see UPSTREAM.md there)
   schema/
-    state_schema.sql      55 tables ported from LibreNMS (inventory, health, routing, alerting)
+    state_schema.sql      77 tables ported from LibreNMS (inventory, health, routing, alerting)
     metrics_schema.sql    time series: series, sample_raw, rollup_1h, rollup_1d
     metrics_maint.sql     rollup and prune statements
 tools/
-  mysql2sqlite.py         regenerates state_schema.sql from a LibreNMS checkout
+  mysql2sqlite.py         regenerates state_schema.sql from the vendored db_schema.yaml
   mib_coverage.py         how many MIB::name references in the definitions resolve
   golden_detect.py        OS detection against LibreNMS's recordings
 tests/
@@ -135,7 +135,10 @@ tests/
 
 - `state.db` holds current state. Column names match LibreNMS. Timestamps are
   ISO-8601 UTC text. The writer sets `sensors.lastupdate`,
-  `devices_attribs.updated` and `state_translations.state_lastupdated` itself.
+  `devices_attribs.updated`, `state_translations.state_lastupdated` and
+  `customoids.lastupdate` itself. No credentials are stored here;
+  `device_polling_methods.credential_name` names a Secure Cartography 2 vault
+  entry.
 - `metrics.db` holds history, replacing LibreNMS's RRD files. Counters are
   stored as per-second rates. Raw samples roll up to 1h and 1d; `lapsemon maint`
   runs the rollup and prunes raw (default 7 days) and 1h (default 90 days).
@@ -144,11 +147,23 @@ tests/
   mode; group writes in `with lapsemon.db.write(conn):`, which starts with
   `BEGIN IMMEDIATE` and commits or rolls back as a unit.
 
-To port a different table set:
+The schema is generated from `lapsemon/definitions/schema/db_schema.yaml`,
+LibreNMS's validator schema, vendored at the same commit as the definitions.
+The table set is `DEFAULT_TABLES` in the tool; lapsemon's changes to upstream
+tables (`LOCAL_CHANGES`) are listed in the generated file's header.
+`tests/test_schema_gen.py` fails if the committed file and the generator
+disagree.
 
 ```bash
-python3 tools/mysql2sqlite.py librenms/database/schema/mysql-schema.sql --list
-python3 tools/mysql2sqlite.py librenms/database/schema/mysql-schema.sql -o lapsemon/schema/state_schema.sql --source-ref "$(git -C librenms rev-parse --short HEAD)"
+python3 tools/mysql2sqlite.py --list
+python3 tools/mysql2sqlite.py -o lapsemon/schema/state_schema.sql
+```
+
+A `mysqldump --no-data` of a migrated LibreNMS database also works as the
+source, as a cross-check:
+
+```bash
+python3 tools/mysql2sqlite.py librenms-dump.sql -o /tmp/from_dump.sql
 ```
 
 ## License
