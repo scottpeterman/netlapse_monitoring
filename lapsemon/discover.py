@@ -17,6 +17,8 @@ Modules not in IMPLEMENTED are not run. Implemented so far:
           and the generic half of the Os module (sysContact, sysLocation).
           hardware, version, features, serial and icon come from the YAML
           'os' section and land with the YAML engine; until then they are None.
+    sensors  the YAML source (lapsemon.sensors); entity-sensor, legacy and
+          per-OS PHP sources are not ported.
 """
 
 from __future__ import annotations
@@ -24,6 +26,7 @@ from __future__ import annotations
 from typing import Callable, Optional
 
 from .defs import DefinitionStore
+from .sensors import discover_sensors, dump_rows
 
 __all__ = ["SCORED_MODULES", "IMPLEMENTED", "Discovered", "discover", "discover_os"]
 
@@ -86,14 +89,26 @@ def discover_os(probe, store: DefinitionStore, core: dict) -> dict:
     return {"devices": [row]}
 
 
+def discover_sensors_module(probe, store: DefinitionStore, core: dict) -> Optional[dict]:
+    """YAML sensors only (sensor_source 'yaml'); PHP sources are not ported."""
+    sensors, translations = discover_sensors(probe, store, core["os"], core)
+    return dump_rows(sensors, translations)
+
+
 IMPLEMENTED: dict = {
     "os": discover_os,
+    "sensors": discover_sensors_module,
 }
 
 
 def discover(probe, store: DefinitionStore, modules: Optional[list] = None) -> Discovered:
     """Run Core, then each implemented module asked for (default: all implemented)."""
     core = _core(probe, store)
+    if probe.symbols is not None:
+        od = store.os.get(core["os"])
+        if od is not None:
+            # LibreNMS adds the OS's MIB directories to the search path once the OS is known
+            probe.groups = probe.symbols.groups_for_os(od)
     out = Discovered()
     out.os_name = core["os"]
     for module in modules or list(IMPLEMENTED):

@@ -250,6 +250,46 @@ class SymbolIndex:
                 return f"{row[0]}::{row[1]}" + (f".{suffix}" if suffix else "")
         return None
 
+    def lookup(self, oid: str, groups: Iterable[str], prefer: Iterable[str] = ()) -> tuple:
+        """Numeric OID -> (Symbol of the longest known prefix, instance suffix), or (None, oid).
+
+        The same search as name_for, returning the object's metadata (syntax,
+        enums, units, display hint) for value formatting. Results are cached per
+        prefix and search path, since a walk asks for many instances of the same column.
+        prefer names modules to try first when several define the OID (net-snmp prints
+        the module it loaded, and LibreNMS loads the one the query names).
+        """
+        parts = oid.strip().lstrip(".").split(".")
+        groups = tuple(groups)
+        if not groups or not all(p.isdigit() for p in parts):
+            return None, oid
+        prefer = tuple(prefer)
+        cache = self._cache.setdefault(("lookup", groups, prefer), {})
+        marks = ",".join("?" * len(groups))
+        pmarks = ",".join("?" * len(prefer)) or "NULL"
+        for n in range(len(parts), 0, -1):
+            prefix = ".".join(parts[:n])
+            if prefix not in cache:
+                row = self._con.execute(
+                    f"SELECT m.name AS module, s.*, g.grp AS grp FROM symbols s "
+                    f"JOIN group_modules g ON g.module_id = s.module_id "
+                    f"JOIN modules m ON m.id = s.module_id "
+                    f"WHERE s.oid = ? AND g.grp IN ({marks}) "
+                    f"ORDER BY CASE WHEN m.name IN ({pmarks}) THEN 0 ELSE 1 END, "
+                    f"CASE s.kind WHEN 'module' THEN 1 ELSE 0 END LIMIT 1",
+                    (prefix, *groups, *prefer)).fetchone()
+                cache[prefix] = None if row is None else Symbol(
+                    module=row["module"], name=row["name"], oid=row["oid"], kind=row["kind"],
+                    syntax=row["syntax"], base_type=row["base_type"], access=row["access"],
+                    units=row["units"], enums=json.loads(row["enums"]) if row["enums"] else None,
+                    row_index=json.loads(row["row_index"]) if row["row_index"] else None,
+                    group=row["grp"],
+                    display_hint=row["display_hint"] if "display_hint" in row.keys() else None)
+            sym = cache[prefix]
+            if sym is not None:
+                return sym, ".".join(parts[n:])
+        return None, oid.strip().lstrip(".")
+
     def explain(self, ref: str, groups: Iterable[str]) -> Explanation:
         try:
             module, name, _ = split_ref(ref)

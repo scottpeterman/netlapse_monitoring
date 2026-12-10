@@ -9,7 +9,9 @@ pip install --break-system-packages -e ".[dev]"
 python3 -m pytest -q
 ```
 
-Expected: 48 tests pass in a few seconds.
+Expected: 65 tests pass in about 10 seconds. `tests/test_transport.py` starts
+snmpsim on a loopback port (installed by `.[dev]`); as root it runs snmpsim as
+`nobody`, since snmpsim refuses root.
 
 ## Quirks
 
@@ -52,6 +54,12 @@ Expected: 48 tests pass in a few seconds.
   shaped by `-O` flags. `Probe.get` formats like the mock (right for detection);
   discovery builds stored values with the value rules in DESIGN Section 4.3. lapsemon
   never uses net-snmp; it is pure Python by design.
-- **Everything is headless.** No GUI, no services to start.
+- **Live SNMP without a device.** snmpsim serves LibreNMS recordings over real
+  SNMP: copy `.snmprec` files into a world-readable directory (snmpsim cannot
+  follow symlinks into `/home/claude` as `nobody`), then
+  `snmpsim-command-responder --data-dir=/tmp/simdata --agent-udpv4-endpoint=127.0.0.1:1161 --process-user=nobody --process-group=nogroup --cache-dir=/tmp/simcache &`
+  and `LAPSEMON_COMMUNITY=<recording name> python3 -m lapsemon discover 127.0.0.1 --port 1161`.
+  Restart it after adding files: it indexes the directory at start.
+- **Everything is headless.** No GUI.
 - **Databases are scratch.** `data/` and `*.db` are git-ignored; tests write
   to pytest's tmp_path.

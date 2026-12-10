@@ -48,6 +48,10 @@ ROW_KEYS = {
 }
 
 
+# Rows lapsemon can produce: other sources need PHP code that is not ported.
+SCOPES = {"sensors": ("sensors", "sensor_source", ("yaml",))}
+
+
 def extract_variant(stem: str, os_names: set) -> tuple:
     """ModuleTestHelper::extractVariant: 'os_variant' -> (os, variant) unless the whole stem is an OS."""
     if "_" not in stem or stem in os_names:
@@ -74,16 +78,20 @@ def row_key(table: str, row: dict, pos: int) -> tuple:
     return tuple(str(row.get(c)) for c in cols)
 
 
-def compare_table(table: str, expected: list, actual: list, field_miss: Counter) -> dict:
+def compare_table(table: str, expected: list, actual: list, field_miss: Counter,
+                  scope: "tuple | None" = None) -> dict:
     exp = {row_key(table, r, i): r for i, r in enumerate(expected)}
     act = {row_key(table, r, i): r for i, r in enumerate(actual)}
-    found = exact = fields = fields_ok = 0
+    found = exact = fields = fields_ok = in_scope = in_scope_exact = 0
     for k, e in exp.items():
         a = act.get(k)
+        scoped = scope is not None and scope[0] == table and e.get(scope[1]) in scope[2]
+        in_scope += scoped
         if a is None:
             continue
         found += 1
         exact += e == a
+        in_scope_exact += scoped and e == a
         for col, ev in e.items():
             fields += 1
             if col in a and a[col] == ev:
@@ -91,7 +99,8 @@ def compare_table(table: str, expected: list, actual: list, field_miss: Counter)
             else:
                 field_miss[(table, col)] += 1
     return {"expected": len(expected), "found": found, "exact": exact,
-            "fields": fields, "fields_ok": fields_ok, "extra": len(set(act) - set(exp))}
+            "fields": fields, "fields_ok": fields_ok, "extra": len(set(act) - set(exp)),
+            "in_scope": in_scope, "in_scope_exact": in_scope_exact}
 
 
 def main() -> int:
@@ -146,7 +155,8 @@ def main() -> int:
         fixtures.append((stem, os_name, exp))
 
     per_module = {m: {"fixtures": 0, "fixtures_exact": 0, "expected": 0, "found": 0, "exact": 0,
-                      "fields": 0, "fields_ok": 0, "extra": 0, "errors": 0} for m in modules}
+                      "fields": 0, "fields_ok": 0, "extra": 0, "errors": 0, "in_scope": 0,
+                      "in_scope_exact": 0} for m in modules}
     field_miss = {m: Counter() for m in modules}
     missing_by_os = {m: Counter() for m in modules}
     detect_wrong = []
@@ -181,9 +191,11 @@ def main() -> int:
             for table, rows in exp_tables.items():
                 if not isinstance(rows, list):
                     continue
-                t = compare_table(table, rows, (act_tables or {}).get(table) or [], field_miss[m])
+                t = compare_table(table, rows, (act_tables or {}).get(table) or [], field_miss[m],
+                                  SCOPES.get(m))
                 stats["tables"][table] = t
-                for k in ("expected", "found", "exact", "fields", "fields_ok", "extra"):
+                for k in ("expected", "found", "exact", "fields", "fields_ok", "extra", "in_scope",
+                          "in_scope_exact"):
                     pm[k] += t[k]
                 missing_by_os[m][os_name] += t["expected"] - t["exact"]
             rec["modules"][m] = stats
@@ -210,8 +222,8 @@ def main() -> int:
         "Rows exact is the score; a fixture passes upstream only when the whole module matches. "
         "Field accuracy counts only rows found by their key columns.", "",
         "| Module | Implemented | Fixtures exact | Rows expected | Rows exact | Rows found by key | "
-        "Field accuracy | Extra rows | Errors |",
-        "|---|---|---:|---:|---:|---:|---:|---:|---:|",
+        "Field accuracy | Extra rows | Errors | In scope: rows exact |",
+        "|---|---|---:|---:|---:|---:|---:|---:|---:|---:|",
     ]
     for m in modules:
         s = per_module[m]
@@ -220,7 +232,11 @@ def main() -> int:
             f"{s['fixtures_exact']:,}/{s['fixtures']:,} ({pct(s['fixtures_exact'], s['fixtures'])}) | "
             f"{s['expected']:,} | {s['exact']:,} ({pct(s['exact'], s['expected'])}) | "
             f"{s['found']:,} ({pct(s['found'], s['expected'])}) | {pct(s['fields_ok'], s['fields'])} | "
-            f"{s['extra']:,} | {s['errors']} |")
+            f"{s['extra']:,} | {s['errors']} | "
+            + (f"{s['in_scope_exact']:,}/{s['in_scope']:,} ({pct(s['in_scope_exact'], s['in_scope'])}) |"
+               if m in SCOPES else "- |"))
+    lines += ["", "In scope: " + "; ".join(f"{m} rows whose {c} is {', '.join(v)} (other sources are "
+                                         f"PHP code upstream)" for m, (_, c, v) in SCOPES.items()) + "."]
     lines += ["", f"Detected OS differs from the fixture's OS: {len(detect_wrong)} fixtures"
               f"{'' if args.symbols else ' (snmpget/snmpwalk detection rules need --symbols)'}."]
 
@@ -248,8 +264,10 @@ def main() -> int:
     for m in modules:
         s = per_module[m]
         tag = "" if m in IMPLEMENTED else "  (not implemented)"
+        scope = (f"  in scope {s['in_scope_exact']:,}/{s['in_scope']:,} {pct(s['in_scope_exact'], s['in_scope'])}"
+                 if m in SCOPES and m in IMPLEMENTED else "")
         print(f"{m:<11} rows exact {s['exact']:>7,}/{s['expected']:<7,} {pct(s['exact'], s['expected']):>6}  "
-              f"fixtures exact {s['fixtures_exact']:,}/{s['fixtures']:,}{tag}")
+              f"fixtures exact {s['fixtures_exact']:,}/{s['fixtures']:,}{tag}{scope}")
     print(f"Report: {Path(args.out).resolve()}")
     return 0
 

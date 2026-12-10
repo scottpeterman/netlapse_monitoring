@@ -29,14 +29,15 @@ def idx(tmp_path):
     mods = [(1, "SNMPv2-MIB", "pysnmp"), (2, "IF-MIB", "IF-MIB"),
             (3, "JUNIPER-MIB", "juniper/JUNIPER-MIB"), (4, "ZS-MIB", "zscaler/ZS-MIB"),
             (5, "CAMBIUM-MIB", "cambium/600/CAMBIUM-MIB"), (6, "SHADOW-MIB", "SHADOW-MIB"),
-            (7, "SHADOW-MIB", "juniper/SHADOW-MIB")]
+            (7, "SHADOW-MIB", "juniper/SHADOW-MIB"), (8, "TEST-MIB", "TEST-MIB")]
     con.executemany("INSERT INTO modules VALUES(?,?,?)", mods)
     con.executemany("INSERT INTO group_modules VALUES(?,?,?,?)", [
         ("pysnmp", "SNMPv2-MIB", 1, "builtin"), ("standard", "IF-MIB", 2, "own"),
         ("standard", "SHADOW-MIB", 6, "own"),
         ("juniper", "JUNIPER-MIB", 3, "own"), ("juniper", "IF-MIB", 2, "dep"),
         ("juniper", "SHADOW-MIB", 7, "own"),
-        ("zscaler", "ZS-MIB", 4, "own"), ("cambium", "CAMBIUM-MIB", 5, "own")])
+        ("zscaler", "ZS-MIB", 4, "own"), ("cambium", "CAMBIUM-MIB", 5, "own"),
+        ("standard", "TEST-MIB", 8, "own")])
     con.executemany("INSERT INTO symbols(module_id, name, oid, kind, syntax, base_type, access, "
                     "units, enums, row_index) VALUES(?,?,?,?,?,?,?,?,?,?)", [
         (1, "sysDescr", "1.3.6.1.2.1.1.1", "scalar", "DisplayString", "OctetString",
@@ -53,6 +54,23 @@ def idx(tmp_path):
          "read-only", None, None, None)])
     con.execute("INSERT INTO aliases VALUES(4, 'smsm_cur_conn', 'smsm-cur-conn')")
     con.execute("UPDATE symbols SET display_hint='255a' WHERE name IN ('sysDescr', 'ifDescr')")
+    # TEST-MIB: a small sensor table for value-rule and sensor tests (enterprises.99.5)
+    con.executemany("INSERT INTO symbols VALUES(?,?,?,?,?,?,?,?,?,?,?)", [
+        (8, "tempTable", "1.3.6.1.4.1.99.5", "table", None, None, None, None, None, None, None),
+        (8, "tempEntry", "1.3.6.1.4.1.99.5.1", "row", None, None, None, None, None,
+         json.dumps([[0, "TEST-MIB", "tempIndex"]]), None),
+        (8, "tempDescr", "1.3.6.1.4.1.99.5.1.1", "column", "DisplayString", "OctetString",
+         "read-only", None, None, None, "255a"),
+        (8, "tempValue", "1.3.6.1.4.1.99.5.1.2", "column", "Integer32", "Integer32",
+         "read-only", "deci-C", None, None, None),
+        (8, "tempState", "1.3.6.1.4.1.99.5.1.3", "column", "Integer32", "Integer32",
+         "read-only", None, json.dumps({"ok": 1, "failed": 2}), None, None),
+        (8, "tempMac", "1.3.6.1.4.1.99.5.1.4", "column", "MacAddress", "OctetString",
+         "read-only", None, None, None, "1x:"),
+        (8, "tempCenti", "1.3.6.1.4.1.99.5.1.5", "column", "Integer32", "Integer32",
+         "read-only", None, None, None, "d-2"),
+        (8, "tempUp", "1.3.6.1.4.1.99.5.1.6", "column", "TimeTicks", "TimeTicks",
+         "read-only", None, None, None, None)])
     con.execute("INSERT INTO meta VALUES('lnmsc', 'test')")
     con.commit()
     con.close()

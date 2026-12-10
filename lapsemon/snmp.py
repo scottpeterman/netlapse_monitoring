@@ -197,11 +197,14 @@ class Probe:
     .unresolved and answer as absent.
     """
 
-    def __init__(self, transport: SnmpTransport, symbols=None, name: str = ""):
+    def __init__(self, transport: SnmpTransport, symbols=None, name: str = "", groups=None):
         self.transport = transport
         self.symbols = symbols
         self.name = name or getattr(transport, "name", "")
         self.unresolved: list = []
+        # MIB search path for name resolution (SymbolIndex.groups_for_os); None = standard only.
+        # Discovery sets it once the OS is known, as LibreNMS adds the OS's mib_dir to -M.
+        self.groups = list(groups) if groups else None
 
     # ---- resolution ----
 
@@ -209,7 +212,10 @@ class Probe:
         if self.symbols is None:
             return []
         extra = [d.strip() for d in str(mib_dir or "").split(",") if d.strip()]
-        return self.symbols.groups_for("", extra=extra)
+        base = self.symbols.groups_for("", extra=extra)
+        if self.groups:
+            base = list(self.groups) + [g for g in base if g not in self.groups]
+        return base
 
     def numeric(self, oid: str, mib_dir: Optional[str] = None) -> Optional[str]:
         """OID as written (numeric or MIB::name[.suffix]) -> numeric without leading dot."""

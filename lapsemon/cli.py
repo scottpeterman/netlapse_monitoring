@@ -75,6 +75,79 @@ def _cmd_defs(args: argparse.Namespace) -> int:
     return 0
 
 
+def _find_symbols(path: "str | None") -> "str | None":
+    import os
+    for cand in (path, os.environ.get("LAPSEMON_SYMBOLS"), "compiled_mibs/symbols.db"):
+        if cand and os.path.exists(cand):
+            return cand
+    return None
+
+
+def _credentials(args: argparse.Namespace):
+    import getpass
+    import os
+    from lapsemon.transport import SnmpCredentials
+    if args.v3_user:
+        auth = os.environ.get("LAPSEMON_AUTH_KEY") if args.auth_protocol else None
+        priv = os.environ.get("LAPSEMON_PRIV_KEY") if args.priv_protocol else None
+        if args.auth_protocol and not auth:
+            auth = getpass.getpass("SNMPv3 auth passphrase: ")
+        if args.priv_protocol and not priv:
+            priv = getpass.getpass("SNMPv3 privacy passphrase: ")
+        return SnmpCredentials.v3(args.v3_user, args.auth_protocol, auth, args.priv_protocol, priv)
+    community = os.environ.get("LAPSEMON_COMMUNITY") or getpass.getpass("SNMP community: ")
+    return SnmpCredentials.v1(community) if args.v1 else SnmpCredentials.v2c(community)
+
+
+def _cmd_discover(args: argparse.Namespace) -> int:
+    from lapsemon.discover import IMPLEMENTED, discover
+    from lapsemon.snmp import Probe
+    from lapsemon.transport import PysnmpTransport, SnmpConnectionError
+    symbols_path = _find_symbols(args.symbols)
+    symbols = None
+    if symbols_path:
+        from lapsemon.symbols import SymbolIndex
+        symbols = SymbolIndex(symbols_path)
+    else:
+        print("warning: no symbols.db (--symbols or LAPSEMON_SYMBOLS); MIB names cannot resolve, "
+              "so most sensors will be missing", file=sys.stderr)
+    store = DefinitionStore.load(args.definitions)
+    modules = [m.strip() for m in args.modules.split(",")] if args.modules else list(IMPLEMENTED)
+    t0 = time.monotonic()
+    with PysnmpTransport(args.host, _credentials(args), port=args.port, timeout=args.timeout,
+                         retries=args.retries, max_repetitions=args.max_repetitions) as transport:
+        probe = Probe(transport, symbols, name=args.host)
+        try:
+            result = discover(probe, store, modules)
+        except SnmpConnectionError as exc:
+            print(f"error: {exc}", file=sys.stderr)
+            return 3
+        stats = dict(transport.stats)
+    elapsed = time.monotonic() - t0
+    out = {"host": args.host, "os": result.os_name, "elapsed_seconds": round(elapsed, 2),
+           "snmp": stats, "modules": dict(result)}
+    if args.json:
+        with open(args.json, "w", encoding="utf-8") as f:
+            json.dump(out, f, indent=1, default=str)
+    dev = (result.get("os") or {}).get("devices", [{}])[0]
+    print(f"{args.host}: os={result.os_name} type={dev.get('type')} sysName={dev.get('sysName')}")
+    print(f"  sysDescr: {(dev.get('sysDescr') or '')[:120]}")
+    sensors = (result.get("sensors") or {}).get("sensors", [])
+    if "sensors" in result:
+        print(f"  sensors: {len(sensors)} (YAML definitions only)")
+        for s in sensors:
+            cur = s["sensor_current"]
+            if s["sensor_class"] == "state":
+                label = next((t["state_descr"] for t in (result["sensors"].get("state_indexes") or [])
+                              if t["state_name"] == s["state_name"] and t["state_value"] == cur), "")
+                cur = f"{cur} {label}".strip()
+            lim = "" if s["sensor_class"] == "state" else f"  [{s['sensor_limit_low']} .. {s['sensor_limit']}]"
+            print(f"    {s['sensor_class']:<12} {str(s['sensor_descr'])[:48]:<48} {cur}{lim}")
+    print(f"  {stats['requests']} SNMP requests, {stats['varbinds']} varbinds, {elapsed:.1f}s"
+          + (f"; JSON in {args.json}" if args.json else ""))
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     ap = argparse.ArgumentParser(prog="lapsemon", description="Single-server network monitoring on LibreNMS definitions")
     ap.add_argument("--version", action="version", version=f"lapsemon {__version__}")
@@ -105,6 +178,25 @@ def build_parser() -> argparse.ArgumentParser:
     c = dsub.add_parser("cache")
     c.add_argument("output")
     p.set_defaults(func=_cmd_defs)
+
+    p = sub.add_parser("discover", help="discover one live device over SNMP and print what was found",
+                       description="Secrets come from LAPSEMON_COMMUNITY, LAPSEMON_AUTH_KEY and "
+                                   "LAPSEMON_PRIV_KEY, or a prompt; never from the command line.")
+    p.add_argument("host")
+    p.add_argument("--port", type=int, default=161)
+    p.add_argument("--v1", action="store_true", help="SNMPv1 (default v2c)")
+    p.add_argument("--v3-user", help="SNMPv3 user name (selects v3)")
+    p.add_argument("--auth-protocol", choices=["md5", "sha", "sha224", "sha256", "sha384", "sha512"])
+    p.add_argument("--priv-protocol", choices=["des", "3des", "aes", "aes128", "aes192", "aes256",
+                                               "aes192c", "aes256c"])
+    p.add_argument("--timeout", type=float, default=2.0, help="seconds per request (default 2)")
+    p.add_argument("--retries", type=int, default=2)
+    p.add_argument("--max-repetitions", type=int, default=25, help="GETBULK size (default 25)")
+    p.add_argument("--symbols", help="symbols.db (default: $LAPSEMON_SYMBOLS or compiled_mibs/symbols.db)")
+    p.add_argument("--definitions", default=None, help="definitions (default: bundled)")
+    p.add_argument("--modules", help="comma-separated modules (default: all implemented)")
+    p.add_argument("--json", help="write the full result as JSON")
+    p.set_defaults(func=_cmd_discover)
     return ap
 
 
