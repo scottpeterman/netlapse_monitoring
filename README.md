@@ -9,6 +9,7 @@ knowledge, SQLite for storage. `pynms` is a working name.
 |---|---|
 | OS definitions: load, validate, detect | done (`pynms.defs`) |
 | Storage: state.db and metrics.db schemas, rollups | done (`pynms.db`) |
+| MIB symbol resolution (`MIB::name` -> OID, type, enums) | done (`pynms.symbols`) |
 | SNMP transport | not started |
 | Discovery (fills devices, ports, sensors) | not started |
 | Poller | not started |
@@ -51,6 +52,42 @@ for item in disc.sensors:
 `walk(oid, mib_dir, options)`. 79 OS definitions, Linux included, only match
 when a probe is supplied.
 
+## MIB symbols
+
+`MIB::name` references resolve through a `symbols.db` built by
+[librenms-mibs-python](https://github.com/scottpeterman/librenms-mibs-python)
+(`lnmsc ... --index`). It holds every compiled object's OID, kind, syntax, base
+type, enum values, units and row index, so nothing here loads pysnmp MIBs at
+runtime.
+
+```python
+from pynms.defs import DefinitionStore
+from pynms.symbols import SymbolIndex
+
+store = DefinitionStore.load()
+idx = SymbolIndex("compiled_mibs/symbols.db")
+groups = idx.groups_for_os(store.get("junos"))     # LibreNMS Mib::directories() order
+idx.numeric("JUNIPER-MIB::jnxOperatingTemp", groups)   # '1.3.6.1.4.1.2636.3.1.13.1.7'
+idx.resolve("IF-MIB::ifOperStatus", groups).enums      # {'up': 1, 'down': 2, ...}
+idx.explain("FOO-MIB::bar", groups)                    # why it does not resolve
+```
+
+The search path follows LibreNMS: the MIB root, then the OS group, the OS name
+and the OS `mib_dir`, then any `mib_dir` a rule names; the first copy of a
+module wins, as with net-snmp `-M`. Names that lnmsc fixups renamed (for
+example `_` to `-`) resolve under their original spelling through aliases.
+
+Coverage of the vendored definitions against an index:
+
+```bash
+python3 tools/mib_coverage.py ../compiled_mibs/symbols.db -o mib_coverage.md
+```
+
+It lists every unresolved reference by module, with the reason: the module
+failed to compile (traced through lnmsc's `compilation_report.json`), it is
+not on the OS's MIB path, it does not define the symbol, or it is not in the
+LibreNMS tree at all.
+
 ## Layout
 
 ```
@@ -58,6 +95,7 @@ pynms/
   defs.py                 definition loader, OS detection, templates
   db.py                   SQLite connect / init / rollup maintenance
   cli.py                  the pynms command
+  symbols.py              MIB::name -> OID resolution from an lnmsc symbols.db
   definitions/            vendored LibreNMS definitions (see UPSTREAM.md there)
   schema/
     state_schema.sql      55 tables ported from LibreNMS (inventory, health, routing, alerting)
@@ -65,6 +103,7 @@ pynms/
     metrics_maint.sql     rollup and prune statements
 tools/
   mysql2sqlite.py         regenerates state_schema.sql from a LibreNMS checkout
+  mib_coverage.py         how many MIB::name references in the definitions resolve
 tests/
 ```
 
