@@ -3,6 +3,8 @@
 Single-server network monitoring in Python: LibreNMS OS definitions for device
 knowledge, SQLite for storage.
 
+Architecture, decisions and roadmap: [docs/DESIGN.md](docs/DESIGN.md).
+
 ## Status
 
 | Stage | State |
