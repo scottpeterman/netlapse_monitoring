@@ -9,7 +9,7 @@ pip install --break-system-packages -e ".[dev]"
 python3 -m pytest -q
 ```
 
-Expected: 35 tests pass in a few seconds.
+Expected: 39 tests pass in a few seconds.
 
 ## Quirks
 
@@ -17,10 +17,15 @@ Expected: 35 tests pass in a few seconds.
   live SNMP. Tests use sample sysDescr/sysObjectID strings and a `NullProbe`.
   When the SNMP transport lands, test it against recorded walk files.
 - **The definitions are bundled.** `DefinitionStore.load()` needs no LibreNMS
-  checkout. Only re-syncing (`lapsemon/definitions/UPSTREAM.md`) or regenerating
-  the schema (`tools/mysql2sqlite.py`) needs one; GitHub is reachable:
+  checkout, and neither does regenerating the schema:
+  `python3 tools/mysql2sqlite.py -o lapsemon/schema/state_schema.sql` reads the
+  vendored `db_schema.yaml`. Only re-syncing (`lapsemon/definitions/UPSTREAM.md`)
+  needs a checkout; GitHub is reachable:
   `git clone --depth 1 --filter=blob:none --sparse https://github.com/librenms/librenms.git`
-  then `git -C librenms sparse-checkout set resources/definitions database/schema`.
+  then `git -C librenms sparse-checkout set resources/definitions`.
+- **Existing data directories are not migrated.** `init` only creates missing
+  tables (`IF NOT EXISTS`), so a `state.db` made before a schema change keeps its
+  old columns. Delete it and run `lapsemon init` again.
 - **Load YAML only through `lapsemon.defs`.** The files are YAML 1.2; plain
   `yaml.safe_load` turns `on`/`off` state labels into booleans and fails on
   two files.
