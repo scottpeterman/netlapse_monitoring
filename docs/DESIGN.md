@@ -1,6 +1,6 @@
 # lapsemon design and roadmap
 
-Status as of 2026-12-10, against commit `cf263f9`. Items marked **Decided** are
+Status as of 2026-12-10, against commit `6dd71e6`. Items marked **Decided** are
 settled. Items marked **Proposed** are the current recommendation and are open
 to change. Open questions are collected at the end.
 
@@ -209,9 +209,57 @@ Addresses are priority 1 because event source matching depends on them
 
 The `devices` table already carries the polling credential columns
 (`community`, `authlevel`, `authname`, `authpass`, `authalgo`, `cryptopass`,
-`cryptoalgo`, `snmpver`, `port`, `transport`, `timeout`, `retries`). Missing
-is the path to fill it: a `lapsemon device add / list / remove` command and a
-bulk import.
+`cryptoalgo`, `snmpver`, `port`, `transport`, `timeout`, `retries`).
+
+**Decided:** lapsemon does not find devices itself (no LibreNMS-style
+autodiscovery). Devices come from topology maps produced by Secure
+Cartography 2 or netlapse, which export the same `map.json` schema, through a
+staging step. `lapsemon device add / list / remove` covers single devices.
+Discovery in this document always means per-device discovery of a device
+already in `devices`.
+
+**Map fields used**
+
+| Map field | Used for |
+|---|---|
+| top-level key, `node_details.metadata.sys_name`, `metadata.fqdn` | identity, `devices.hostname`, `devices.sysName` |
+| `node_details.ip` | management address (`devices.ip`) |
+| `node_details.platform`, `vendor`, `model`, `os_version` | hints shown at review; not used for `os` |
+| `node_details.metadata.credential_used` | name of a credential profile; never the secret |
+| `peers` (CDP / LLDP neighbors, `connections` port pairs) | peer-only candidates, and the expected topology |
+
+**Staging.** `lapsemon import <map.json>` writes candidates to
+`device_staging`, never straight to `devices`:
+
+- Each row holds the source file and its hash, the map key, management IP,
+  hostname, sysName, platform hints, credential name, a match result and a
+  status (`new`, `changed`, `unchanged`, `gone`, `approved`, `ignored`).
+- Matching against existing devices is by sysName, then management IP. A
+  re-import of a newer map is a diff: new, changed and gone rows, no
+  duplicates.
+- Nodes that appear only under another node's `peers` (phones, APs, devices
+  the crawl did not log into) are staged as `peer_only` and are not approved
+  by default.
+- `lapsemon staging list` shows the diff; `lapsemon staging approve` takes
+  all, a filter, or a list; `--auto` approves new and changed non-peer rows.
+- Approval resolves the credential name, runs lapsemon's own SNMP detection to
+  set `os` (the map's `platform` is only a hint), inserts or updates
+  `devices`, and queues the device for discovery.
+- CSV lists and NetBox are later adapters into the same table.
+
+**Credential profiles.** `credential_profiles` in `state.db` holds named SNMP
+settings (v2c community, or v3 user, auth and priv). A staged device resolves
+`credential_used` by name at approval, so profiles named like the Secure
+Cartography vault entries need no mapping. Secrets never travel in map files,
+and lapsemon does not read the Secure Cartography vault. `state.db` is created
+with mode `600`, since `devices` keeps credentials in plaintext as upstream
+does.
+
+**Expected topology.** The import keeps the map's peer connections in
+`topology_expected` (device, local port, remote device, remote port,
+protocol, source map). Once the links module discovers real neighbors
+(stage 7), lapsemon reports differences against the imported map: a missing,
+moved or new link. LibreNMS has no equivalent.
 
 SNMPv3 traps use separate credentials: USM users and, for traps, each sender's
 engine ID (for informs, the receiver's). **Proposed:** a `trap_users` table in
@@ -437,6 +485,7 @@ of 5,000 rows so the write lock is released between batches. `traps` and
 | `component`, `component_prefs`, `component_statuslog` | generic bucket several upstream modules use |
 | `customoids` | user-defined OIDs |
 | `event_cursors`, `trap_users` | new, Sections 3.3 and 4.4 |
+| `device_staging`, `credential_profiles`, `topology_expected` | new, Section 4.4 |
 
 `syslog`, `traps` and `repoll_queue` go in a new `events_schema.sql` for
 `events.db` (Section 5.4).
@@ -488,10 +537,10 @@ Estimate: 150,000 series at 5-minute polling is about 43 million rows a day.
 | 1 | YAML discovery engine, widened probe protocol (typed results, context) | done stages | `golden_discover.py` vs `tests/data`, per module |
 | 2 | Ports and addresses | 1 | `tests/data` port and address sections |
 | 3 | Schema additions (Section 6), `events.db` schema, raw storage layout (Section 7), `write()` helper | none | `tests/test_db.py` |
-| 4 | SNMP transport with benchmark, device add / import | 1 | recordings over snmpsim, then lab devices |
+| 4 | SNMP transport with benchmark; device add, map import, staging, credential profiles | 1 | recordings over snmpsim, the `attached_demo` map from Secure Cartography 2, then lab devices |
 | 5 | Poller, availability loop | 2, 3, 4 | recordings replayed over time |
 | 6 | Events: receiver, trap handlers, syslog hooks | 2, 3, 5 | ported upstream tests, captured syslog lines, replayed traps |
-| 7 | BGP, links, OSPF, IS-IS, inventory modules | 5 | `tests/data` |
+| 7 | BGP, links, OSPF, IS-IS, inventory modules; topology comparison against imported maps | 5 | `tests/data`; imported map vs discovered links |
 | 8 | Alerting, macro translation | 5, 6 | upstream rule collection |
 | 9 | API / UI | 5 | |
 
@@ -505,9 +554,11 @@ Estimate: 150,000 series at 5-minute polling is about 43 million rows a day.
 3. A JSON syslog sink in the API, as upstream has. **Proposed:** deferred until
    the API has authentication.
 4. `trap_users` shape and how engine IDs are learned (Section 4.4).
-5. Receiver port binding: `CAP_NET_BIND_SERVICE` or a port redirect
+5. Whether `topology_expected` is replaced on each import or keeps history
+   per map, for "what changed since the last crawl".
+6. Receiver port binding: `CAP_NET_BIND_SERVICE` or a port redirect
    (Section 5.3).
-6. pysnmp walk throughput on the largest tables; the benchmark in Section 4.3
+7. pysnmp walk throughput on the largest tables; the benchmark in Section 4.3
    decides whether the net-snmp backend is needed.
 
 Answered since the previous revision: golden detection miss rate (none with a
