@@ -137,6 +137,8 @@ def idx(tmp_path):
          "read-write", None, json.dumps(relation), None, None),
         (11, "entSensorThresholdValue", f"{ces}.2.1.4", "column", "SensorValue", "Integer32",
          "read-write", None, None, None, None),
+        (11, "entSensorThresholdEvaluation", f"{ces}.2.1.5", "column", "TruthValue", "Integer32",
+         "read-only", None, json.dumps({"true": 1, "false": 2}), None, None),
         (12, "ciscoEnvMonTemperatureStatusTable", env, "table", None, None, None, None, None, None, None),
         (12, "ciscoEnvMonTemperatureStatusEntry", f"{env}.1", "row", None, None, None, None, None,
          json.dumps([[0, "CISCO-ENVMON-MIB", "ciscoEnvMonTemperatureStatusIndex"]]), None),

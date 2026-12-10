@@ -415,4 +415,10 @@ def dump_rows(sensors: list, translations: dict) -> dict:
         out["sensors"] = rows
     if states:
         out["state_indexes"] = states
+    # lapsemon's own corrections to device data (not LibreNMS tables; golden ignores them)
+    fixups = [{"sensor_class": s["sensor_class"], "sensor_type": _php_str(s["sensor_type"]),
+               "sensor_index": _php_str(s["sensor_index"]), "threshold_fixup": list(s["threshold_fixup"])}
+              for s in sensors if s.get("threshold_fixup")]
+    if fixups:
+        out["lapsemon_fixups"] = fixups
     return out
